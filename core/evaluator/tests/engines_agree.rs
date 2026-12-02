@@ -1267,3 +1267,59 @@ fn ubao_pins_and_clock() {
         &["pini", "saa", "nje"],
     );
 }
+
+/// `kwa x katika xs` walks `xs` in place only when the body just reads it; a body that writes,
+/// rebinds or shadows `xs` must keep walking the list as it was when the loop began.
+#[test]
+fn for_in_list_sees_the_list_as_it_was_at_loop_start() {
+    agree(
+        "list_loops",
+        r#"
+        kazi kusoma() -> Orodha<Namba> {
+            weka xs: Orodha<Namba> = [1, 2, 3]
+            weka r: Orodha<Namba> = []
+            kwa x katika xs {
+                r.ongeza(x * 10 + xs[0])
+            }
+            rejesha r
+        }
+        kazi kiota() -> Orodha<Namba> {
+            weka xs: Orodha<Namba> = [1, 2, 3]
+            weka r: Orodha<Namba> = []
+            kwa x katika xs {
+                kwa y katika xs {
+                    r.ongeza(x * y)
+                }
+                r.ongeza(xs.urefu())
+            }
+            rejesha r
+        }
+        kazi kuongeza() -> Orodha<Namba> {
+            weka xs: Orodha<Namba> = [1, 2, 3]
+            kwa x katika xs {
+                xs.ongeza(x + 10)
+            }
+            rejesha xs
+        }
+        kazi kubadili() -> Orodha<Namba> {
+            weka xs: Orodha<Namba> = [1, 2, 3]
+            weka r: Orodha<Namba> = []
+            kwa x katika xs {
+                r.ongeza(x)
+                xs = [7, 8, 9, 10]
+            }
+            rejesha r
+        }
+        kazi kivuli() -> Orodha<Namba> {
+            weka xs: Orodha<Namba> = [1, 2]
+            weka r: Orodha<Namba> = []
+            kwa x katika xs {
+                weka xs: Orodha<Namba> = [5, 6, 7]
+                r.ongeza(xs.urefu() + x)
+            }
+            rejesha r
+        }
+        "#,
+        &["kusoma", "kiota", "kuongeza", "kubadili", "kivuli"],
+    );
+}

@@ -13,6 +13,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   to its generic locals, which blocked scalar replacement for every struct declared in a block: a
   loop building `Pika { x: i, y: 2 }` took 229 ms for 2M iterations, now about 4 ms. The struct's
   fields are released at block end exactly as before.
+- **`kwa x katika xs` reads a list in place.** A loop whose body only indexes or measures `xs`
+  no longer copies the list first; a body that writes, rebinds or shadows `xs` still walks the
+  copy taken at loop start.
 
 ### Fixed
 
