@@ -250,12 +250,16 @@ pub(crate) fn pure_method(
                 .and_then(value::as_f64)
                 .map(|n| n as i64)
                 .unwrap_or(-1);
-            let ch = if idx >= 0 {
+            let ch = if idx < 0 {
+                None
+            } else if plain_ascii(s.as_bytes()) {
+                // Every byte is one grapheme here, so the index is a byte offset: O(1) after
+                // the scan, instead of walking graphemes from the start on every call.
+                s.as_bytes().get(idx as usize).map(|&b| b as char)
+            } else {
                 s.graphemes(true)
                     .nth(idx as usize)
                     .and_then(|g| g.chars().next())
-            } else {
-                None
             };
             Ok(Value::Chaguo(ch.map(|c| Box::new(Value::Herufi(c)))))
         }
@@ -1673,6 +1677,32 @@ mod tests {
             for at in 0..=17 {
                 let s = format!("{}{odd}{}", "a".repeat(at), "b".repeat(17 - at));
                 assert_eq!(grapheme_count(&s), s.graphemes(true).count(), "{s:?}");
+            }
+        }
+    }
+
+    /// `herufi_kwa` indexes graphemes, so for ASCII (where the byte fast path applies) and for
+    /// text with a "\r\n" pair the result must match a grapheme walk at every position.
+    #[test]
+    fn herufi_kwa_matches_grapheme_indexing() {
+        for s in ["xyz", "a\r\nb", "\r\n\r\n", "héllo", "a\rb", "", "0123456789abcdefgh"] {
+            let graphemes: Vec<&str> = s.graphemes(true).collect();
+            for at in 0..=graphemes.len() + 1 {
+                let got = pure_method(
+                    &Value::neno(s),
+                    "herufi_kwa",
+                    &[Value::Namba(at as f64)],
+                );
+                let expected = graphemes
+                    .get(at)
+                    .and_then(|g| g.chars().next())
+                    .map(|c| Value::Herufi(c));
+                match got {
+                    Ok(Value::Chaguo(found)) => {
+                        assert_eq!(found.map(|b| *b), expected, "{s:?} at {at}")
+                    }
+                    other => panic!("{s:?} at {at}: unexpected {other:?}"),
+                }
             }
         }
     }

@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`herufi_kwa` on ASCII text is a byte index.** It walked graphemes from the start on
+  every call, so a loop over it was quadratic (10k calls on one string took almost a second). ASCII
+  text now indexes directly; other text keeps the grapheme walk.
 - **The debuggee's output no longer corrupts the DAP stream.** `pata-dap` runs the program in
   its own process and its stdout carries the protocol, so every `chapisha` broke the editor's
   session. Program output now reaches the client as DAP `output` events (category `stdout`), via
