@@ -37,4 +37,4 @@ Asili (Origin/Nature) is a programming language that bridges high-level human in
 | Numeric edges | `Ukomo`, `Siyo_Namba` | Infinity / NaN for `Namba` |
 | Entry     | `kazi kuu(hoja: Orodha<Neno>) -> Tupu` | Main |
 
-Key types: `Namba`, `Neno`, `Ukweli`, `Orodha<T>`, `Kamusi<K,V>`, `Tokeo<T,E>`, `Chaguo<T>` (or `T?`), `Tupu`, `Hamna`, `Sifa`, `Jumla<T>`.
+Key types: `Namba`, `Neno`, `Ukweli`, `Orodha<T>`, `Kamusi<K,V>`, `Tokeo<T,E>`, `Chaguo<T>` (or `T?`), `Tupu`, `Hamna`, `Sifa`, `jenum`.
