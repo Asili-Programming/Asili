@@ -351,7 +351,6 @@ These are available without any `leta` (they are prelude builtins):
 | Kazi              | Matokeo       | Maelezo                             |
 |-------------------|---------------|-------------------------------------|
 | `tokeo(v)`        | `Tokeo<T,E>`  | Wrap value as Ok                    |
-| `ok(v)`           | `Tokeo<T,E>`  | Alias for `tokeo`                   |
 | `kosa(e)`         | `Tokeo<T,E>`  | Wrap error value as Kosa            |
 | `chaguo(v)`       | `Chaguo<T>`   | Wrap value as Some                  |
 | `orodha(...)`     | `Orodha<T>`   | Build list from arguments           |
