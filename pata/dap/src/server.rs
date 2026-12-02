@@ -20,10 +20,11 @@
 //! `SetBreakpoints`/`StackTrace` responses, independent of however a real hook tracks the same
 //! information on the evaluator side.
 
-use dap::events::{ContinuedEventBody, Event, StoppedEventBody};
+use dap::events::{ContinuedEventBody, Event, OutputEventBody, StoppedEventBody};
 use dap::prelude::*;
 use dap::types::{
-    Breakpoint, Capabilities, Scope, Source, StackFrame, StoppedEventReason, Thread, Variable,
+    Breakpoint, Capabilities, OutputEventCategory, Scope, Source, StackFrame, StoppedEventReason,
+    Thread, Variable,
 };
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::sync::{
@@ -34,8 +35,32 @@ use std::time::Duration;
 
 use asili_evaluator::debug_hook::{DebugHook, DebugPauseReason};
 
+/// Program output captured while the debuggee runs. The debuggee's thread pushes lines; the
+/// monitor thread in `run_session` drains them as DAP `output` events, so they never share
+/// stdout with the protocol stream.
+#[derive(Default)]
+pub struct ProgramOutput(std::sync::Mutex<Vec<String>>);
+
+impl ProgramOutput {
+    pub fn push(&self, line: String) {
+        if let Ok(mut lines) = self.0.lock() {
+            lines.push(line);
+        }
+    }
+
+    /// Remove and return every line captured so far.
+    pub fn take(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .map(|mut lines| std::mem::take(&mut *lines))
+            .unwrap_or_default()
+    }
+}
+
 pub struct DapSession<H: DebugHook> {
     hook: Arc<H>,
+    /// Output the debuggee prints, shared with its thread (see `ProgramOutput`).
+    program_output: Arc<ProgramOutput>,
     breakpoint_lines: std::sync::Mutex<Vec<i64>>,
     source_path: std::sync::Mutex<Option<String>>,
     /// The line last reported as paused-at, for `stackTrace` responses. `Arc`-wrapped so a
@@ -60,8 +85,14 @@ impl<H: DebugHook> DapSession<H> {
             breakpoint_lines: std::sync::Mutex::new(Vec::new()),
             source_path: std::sync::Mutex::new(None),
             paused_at_line: Arc::new(std::sync::atomic::AtomicI64::new(0)),
+            program_output: Arc::new(ProgramOutput::default()),
             on_configuration_done: None,
         }
+    }
+
+    /// The buffer the debuggee's output lands in, for a launch callback to hand to its thread.
+    pub fn program_output_handle(&self) -> Arc<ProgramOutput> {
+        Arc::clone(&self.program_output)
     }
 
     /// Attach a callback run once on `configurationDone`, given the `program` path recorded by
@@ -432,6 +463,7 @@ where
     let mut server = dap::server::Server::new(BufReader::new(input), BufWriter::new(output));
     let output = Arc::clone(&server.output);
     let paused_at_line = session.paused_at_line_handle();
+    let program_output = session.program_output_handle();
     let session_for_monitor = Arc::clone(&session);
     let stop_monitor = Arc::new(AtomicBool::new(false));
     let monitor_stop = Arc::clone(&stop_monitor);
@@ -475,6 +507,25 @@ where
                 }
                 if line > 0 {
                     previous_generation = generation;
+                }
+                for text in program_output.take() {
+                    let event = Event::Output(OutputEventBody {
+                        category: Some(OutputEventCategory::Stdout),
+                        output: format!("{text}\n"),
+                        ..Default::default()
+                    });
+                    match output.lock() {
+                        Ok(mut output) => {
+                            if let Err(error) = output.send_event(event) {
+                                eprintln!("pata-dap: failed to send output event: {error}");
+                                return;
+                            }
+                        }
+                        Err(_) => {
+                            eprintln!("pata-dap: failed to lock DAP output for output event");
+                            return;
+                        }
+                    }
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }

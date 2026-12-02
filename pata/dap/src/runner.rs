@@ -9,11 +9,12 @@
 //! future extension but out of scope for the minimum viable surface this section targets.
 
 use asili_evaluator::debug_hook::RealDebugHook;
+use asili_evaluator::ProgramOutputCapture;
 use asili_lexer::tokenize;
 use asili_parser::parse_tokens;
 use std::sync::Arc;
 
-use crate::server::DapSession;
+use crate::server::{DapSession, ProgramOutput};
 
 /// Build a `DapSession<RealDebugHook>` wired to actually compile and run whatever `.as` file a
 /// `launch` request names, once `configurationDone` arrives — real breakpoints (from the
@@ -27,6 +28,7 @@ pub fn real_session() -> Arc<DapSession<RealDebugHook>> {
     let thread_for_callback = Arc::clone(&program_thread);
 
     let session = DapSession::new(Arc::clone(&hook));
+    let program_output = session.program_output_handle();
     let session = session.with_on_configuration_done(move |program, breakpoint_lines| {
         let Ok(mut thread) = thread_for_callback.lock() else {
             eprintln!("pata-dap: failed to lock the debuggee thread handle");
@@ -38,7 +40,12 @@ pub fn real_session() -> Arc<DapSession<RealDebugHook>> {
             }
         }
         hook_for_callback.reset_for_restart();
-        *thread = launch_program(Arc::clone(&hook_for_callback), breakpoint_lines, program);
+        *thread = launch_program(
+            Arc::clone(&hook_for_callback),
+            breakpoint_lines,
+            program,
+            Arc::clone(&program_output),
+        );
     });
     Arc::new(session)
 }
@@ -54,6 +61,7 @@ fn launch_program(
     hook: Arc<RealDebugHook>,
     breakpoint_lines: Vec<i64>,
     program: Option<String>,
+    output: Arc<ProgramOutput>,
 ) -> Option<std::thread::JoinHandle<()>> {
     let Some(path) = program else {
         eprintln!("pata-dap: launch request did not include a program path");
@@ -83,6 +91,11 @@ fn launch_program(
 
     hook.set_breakpoints(breakpoint_lines.into_iter().map(|l| l as usize).collect());
     Some(std::thread::spawn(move || {
+        // The program's `chapisha` output goes to the client as `output` events, not stdout,
+        // which carries the protocol.
+        let _capture = ProgramOutputCapture::begin(Box::new(move |text: &str| {
+            output.push(text.to_string());
+        }));
         let _ = asili_evaluator::run_main_with_debug_hook(&module, Vec::new(), hook);
     }))
 }
@@ -115,6 +128,40 @@ mod tests {
         let mut f = std::fs::File::create(&path).unwrap();
         f.write_all(content.as_bytes()).unwrap();
         path
+    }
+
+    /// `chapisha` output of the debuggee reaches the session's capture buffer (which the DAP
+    /// loop sends as `output` events), not stdout that carries the protocol.
+    #[test]
+    fn debuggee_output_is_captured_for_the_client() {
+        let path = temp_as_file(
+            "output",
+            "kazi kuu(hoja: Orodha<Neno>) -> Tupu {\n  chapisha(\"habari\")\n}",
+        );
+        let session = real_session();
+
+        let mut launch_args = LaunchRequestArguments::default();
+        let mut data = serde_json::Map::new();
+        data.insert(
+            "program".to_string(),
+            serde_json::json!(path.to_string_lossy()),
+        );
+        launch_args.additional_data = Some(serde_json::Value::Object(data));
+        session.handle(&req(1, Command::Launch(launch_args)));
+        session.handle(&req(2, Command::ConfigurationDone));
+
+        let program_output = session.program_output_handle();
+        let mut captured = Vec::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while captured.is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "debuggee printed nothing captured within 5s"
+            );
+            captured.extend(program_output.take());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(captured, vec!["habari".to_string()]);
     }
 
     /// End-to-end: a real `launch` naming a real `.as` file, a real breakpoint set via

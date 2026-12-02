@@ -37,10 +37,19 @@ mod out {
 
     static BLOCK: AtomicBool = AtomicBool::new(false);
     static STDERR_PROGRAM_OUTPUT: AtomicBool = AtomicBool::new(false);
+    static CAPTURING: AtomicBool = AtomicBool::new(false);
+    static CAPTURE: parking_lot::Mutex<Option<Box<dyn Fn(&str) + Send>>> =
+        parking_lot::Mutex::new(None);
     static BUF: parking_lot::Mutex<Vec<u8>> = parking_lot::Mutex::new(Vec::new());
     const LIMIT: usize = 32 * 1024;
 
     pub fn write_line(s: &str) {
+        if CAPTURING.load(Ordering::Relaxed) {
+            if let Some(sink) = CAPTURE.lock().as_ref() {
+                sink(s);
+                return;
+            }
+        }
         if STDERR_PROGRAM_OUTPUT.load(Ordering::Relaxed) {
             eprintln!("{s}");
             return;
@@ -90,6 +99,26 @@ mod out {
         }
     }
 
+    /// Hand program `chapisha` output to `sink` (one call per line, without the newline) instead
+    /// of stdout, until dropped. A debugger uses it so the debuggee's output cannot corrupt its
+    /// own protocol stream. One capture at a time: a later `begin` replaces an earlier sink.
+    pub struct ProgramOutputCapture(());
+
+    impl ProgramOutputCapture {
+        pub fn begin(sink: Box<dyn Fn(&str) + Send>) -> Self {
+            *CAPTURE.lock() = Some(sink);
+            CAPTURING.store(true, Ordering::SeqCst);
+            Self(())
+        }
+    }
+
+    impl Drop for ProgramOutputCapture {
+        fn drop(&mut self) {
+            CAPTURING.store(false, Ordering::SeqCst);
+            *CAPTURE.lock() = None;
+        }
+    }
+
     impl BlockOutput {
         pub fn begin() -> Self {
             let block = !std::io::IsTerminal::is_terminal(&std::io::stdout());
@@ -123,7 +152,7 @@ mod out {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use out::{flush as flush_stdout, BlockOutput, ProgramOutputToStderr};
+pub use out::{flush as flush_stdout, BlockOutput, ProgramOutputCapture, ProgramOutputToStderr};
 
 /// Nothing is buffered without std I/O.
 #[cfg(target_arch = "wasm32")]
