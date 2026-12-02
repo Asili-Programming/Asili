@@ -105,9 +105,11 @@ virtual board before A is wired. Choose after spike 1 (below) measures the wasm 
   call graph: a strict function may call only strict functions, and recursion is rejected even
   when it goes through other functions. A lexical marker alone would not hold, because a helper
   outside the marked region could do the forbidden thing.
-- The `syscall` builtin's own description in `core/parser/src/builtins.rs` says "ndani ya `wazi`"
-  (inside `wazi`), but nothing in the analyzer or evaluator checks it. The docs already promise a
-  gate the code does not enforce. The same is true of `kiungo`, which is documented as FFI and is
+- The `syscall` builtin's own description in `core/parser/src/builtins.rs` used to say "ndani ya
+  `wazi`" (inside `wazi`) — a block form the language never had — and nothing in the analyzer or
+  evaluator checked it. Both halves are now fixed: the analyzer gates `syscall`, `ubao_andika` and
+  `ubao_soma` behind a `#[wazi]` function grant (SEM121, `WAZI_BUILTINS` in `analyzer.rs`), and the
+  description names that attribute rather than a block. `kiungo` is still documented as FFI and is
   not gated at all.
 
 **Proposal.** A grant is lexical; the check is transitive, following the `#[salama]` model.
