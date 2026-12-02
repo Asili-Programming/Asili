@@ -13,7 +13,7 @@ wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/as
   instantiate it beside this one — the page must define
   `globalThis.asili_nguvu_load(bytes, count, memory, table)`, which grows `table` by `count`,
   instantiates `bytes` with `{ env: { memory, table, base } }` (`base`: the table's old length)
-  and returns `base` (see the playground's `main.js`). The build exports a growable function
+  and returns `base` (see the playground's `worker.js`). The build exports a growable function
   table for this (`build.rs`).
 - **I/O:** `chapisha`/`onyo`/`makosa` go to `console.log`/`console.error`; there is no stdin or
   file system in a browser.
