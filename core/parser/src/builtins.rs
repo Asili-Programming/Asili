@@ -454,8 +454,8 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
     },
     BuiltinModule {
         name: "syscall",
-        doc: "Syscall: wito wa moja kwa moja kwa kernel (ndani ya `wazi`).",
-        functions: &[("syscall(nr: Namba, a: Namba, b: Namba, c: Namba) -> Anuani", "Wito wa kernel nambari nr wenye hoja tatu.")],
+        doc: "Syscall: wito wa moja kwa moja kwa kernel. Kazi yake inahitaji `#[wazi]`.",
+        functions: &[("syscall(nr: Namba, a: Namba, b: Namba, c: Namba) -> Anuani", "Wito wa kernel nambari nr wenye hoja tatu; lazima kazi iwe `#[wazi]`.")],
         constants: &[],
         structs: &[],
     },

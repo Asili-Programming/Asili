@@ -6,8 +6,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`#[wazi]` is writable on an `shughuli ya` method.** The impl-block body parser only accepted
+  `kazi` directly and discarded attributes, so `#[wazi]` (or `#[jaribio]`, `#[salama]`) before a
+  method ended the block early and the file failed to parse at the stray `}` (`PAR000`). Method
+  attributes now parse exactly like a top-level function's, and a `#[wazi]` method registers as a
+  grant for SEM121's call-site check.
+- **Method bodies are semantically analyzed.** `check_function` ran only over a module's top-level
+  functions, so nothing inside an `shughuli ya` method was ever checked: an ungated `syscall`
+  (SEM121), an unknown identifier (SEM045) and a `#[salama]` + `#[wazi]` clash (SEM122) all passed
+  semantic analysis, the first of which made the `#[wazi]` gate bypassable by moving the call into
+  a method. Methods now get the same attribute checks and body walk as a top-level `kazi`.
+- **`syscall`'s description names the attribute that actually exists.** The builtin table
+  described the module as callable "ndani ya `wazi`" — a block form the language never had —
+  rather than requiring a `#[wazi]` function, and `lib/std/syscall.asi` inherited the same text
+  when generated.
+
+## [0.8.0] - 2026-11-10
+
 ### Added
 
+- **Pata-DAP stepping and pause**: `DebugHook` now supports step-in, step-over, step-out, and
+  pause-at-next-statement controls using evaluator call depth; `pata-dap` sends DAP `stopped` and
+  `continued` events so VS Code reflects real breakpoints and stepping rather than only internal
+  evaluator state.
+- **Machine-readable Pata build results**: `pata jenga --json` now reports project/target metadata,
+  artifact paths and structured failures; unknown `jenga` options are rejected instead of being
+  silently passed to the program.
 - **ESP32 device target** (`pata jenga --lengo esp32`): strict (`#[salama]`) functions compile to
   Xtensa LX6 machine code with Asili's own backend (`nguvu::xt32` encoder, `nguvu::codegen_xt`),
   written as `<name>-esp32.o` (ELF, windowed ABI) beside the same C header and interface as the
@@ -78,6 +104,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Pata-DAP variable mutation**: debugger edits to visible numeric locals now reload into native
+  registers after a breakpoint resumes; previously the DAP response showed the new value while the
+  running program continued with the old one.
+- **`pata jaribu --json` output**: test programs' `chapisha` output now goes to stderr, leaving
+  stdout as one valid JSON document for Test Explorer and other machine consumers.
 - **Sudoku benchmark portability**: use the host runner when the musl Rust target is installed
   but its required cross-compiler is not, instead of failing while building `aws-lc-sys`.
 - **`make install`**: the Makefile had been emptied (with the move of the VS Code extension to its
