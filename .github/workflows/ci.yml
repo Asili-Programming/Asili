@@ -80,7 +80,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Install clang, lld, llvm-mc and qemu
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm qemu-user-static
+        # qemu-user-static is a virtual package on current runner images; qemu-user provides qemu-arm.
+        run: sudo apt-get update && sudo apt-get install -y clang lld llvm qemu-user
 
       - name: Thumb-2 encodings against llvm-mc
         run: cargo test -p asili-evaluator --lib t32
