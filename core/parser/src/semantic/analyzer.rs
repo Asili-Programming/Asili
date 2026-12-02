@@ -94,9 +94,12 @@ impl<'a> Analyzer<'a> {
         for c in &module.constants {
             local_constants.insert(c.name.clone(), parse_value_type(&c.ty.name));
         }
+        // A `#[wazi]` grant may be written on a top-level `kazi` or on an `shughuli ya` method;
+        // both must register, or a method's grant would not be honoured at its call sites.
         let wazi_fns = module
             .functions
             .iter()
+            .chain(module.impls.iter().flat_map(|i| i.body.iter()))
             .filter(|f| f.attrs.iter().any(|a| a.name == "wazi"))
             .map(|f| f.name.to_string())
             .collect();
@@ -334,22 +337,7 @@ impl<'a> Analyzer<'a> {
         fn_attrs.push("wazi");
         for f in &self.module.functions {
             self.check_attrs(&f.attrs, &fn_attrs);
-            let wazi = f.attrs.iter().any(|a| a.name == "wazi");
-            let salama = f.attrs.iter().any(|a| a.name == "salama");
-            if wazi && salama {
-                // A syscall has no time bound, so no strict function may hold one (SEM122).
-                self.errors.push(
-                    Diagnostic::new(
-                        "SEM122",
-                        format!(
-                            "kazi {} haiwezi kuwa `#[salama]` na `#[wazi]` kwa wakati mmoja",
-                            f.name
-                        ),
-                    )
-                    .with_stage("semantiki")
-                    .with_span(f.line, 1),
-                );
-            }
+            self.check_wazi_salama(f);
             if f.name == "kuu" {
                 has_main = true;
                 self.check_main_sig(f);
@@ -394,6 +382,14 @@ impl<'a> Analyzer<'a> {
         for i in &self.module.impls {
             self.check_attrs(&i.attrs, &allowed_attrs);
             for f in &i.body {
+                // A method's attributes and body get exactly the checks a top-level `kazi`
+                // gets. Before this, `check_function` ran only over `module.functions`, so a
+                // method body was never walked at all: an ungated `syscall` (SEM121) or an
+                // unknown identifier (SEM045) inside a method passed semantic analysis and
+                // only surfaced later as a bytecode-lowering failure.
+                self.check_attrs(&f.attrs, &fn_attrs);
+                self.check_wazi_salama(f);
+                self.check_function(f);
                 if let Some(first) = f.params.first() {
                     if first.name != "self" {
                         self.errors.push(
@@ -526,6 +522,26 @@ impl<'a> Analyzer<'a> {
                 Diagnostic::new(
                     "SEM002",
                     "sahihi ya kazi kuu ni kazi kuu(hoja: Orodha<Neno>) -> Tupu",
+                )
+                .with_stage("semantiki")
+                .with_span(f.line, 1),
+            );
+        }
+    }
+
+    /// `#[salama]` and `#[wazi]` are mutually exclusive on the same function or method: a
+    /// syscall has no time bound, so no strict function may hold one (SEM122).
+    fn check_wazi_salama(&mut self, f: &Function) {
+        let wazi = f.attrs.iter().any(|a| a.name == "wazi");
+        let salama = f.attrs.iter().any(|a| a.name == "salama");
+        if wazi && salama {
+            self.errors.push(
+                Diagnostic::new(
+                    "SEM122",
+                    format!(
+                        "kazi {} haiwezi kuwa `#[salama]` na `#[wazi]` kwa wakati mmoja",
+                        f.name
+                    ),
                 )
                 .with_stage("semantiki")
                 .with_span(f.line, 1),
