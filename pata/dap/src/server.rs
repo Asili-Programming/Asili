@@ -312,28 +312,53 @@ impl<H: DebugHook> DapSession<H> {
                 on_configuration_done(program, lines);
                 (ack(req), vec![])
             }
-            Command::StackTrace(_) => {
+            Command::StackTrace(args) => {
                 let source_path = self.source_path.lock().unwrap().clone();
                 let line = self
                     .paused_at_line
                     .load(std::sync::atomic::Ordering::SeqCst);
-                let stack_frames = vec![StackFrame {
-                    id: 1,
-                    name: "kuu".to_string(),
-                    source: Some(Source {
-                        path: source_path,
+                // The hook's own call stack, innermost frame first as DAP wants it. A hook that
+                // tracks no frames gets the single paused frame it always had.
+                let mut frames: Vec<(String, i64)> = self
+                    .hook
+                    .stack_frames()
+                    .into_iter()
+                    .rev()
+                    .map(|frame| (frame.function, frame.line as i64))
+                    .collect();
+                if frames.is_empty() {
+                    frames.push(("kuu".to_string(), line));
+                }
+                let total_frames = frames.len() as i64;
+                let start = args.start_frame.unwrap_or(0).clamp(0, total_frames) as usize;
+                let end = match args.levels {
+                    Some(levels) if levels > 0 => (start + levels as usize).min(frames.len()),
+                    _ => frames.len(),
+                };
+                let stack_frames: Vec<StackFrame> = frames
+                    .into_iter()
+                    .enumerate()
+                    .skip(start)
+                    .take(end - start)
+                    .map(|(index, (name, line))| StackFrame {
+                        // Frame ids only need to be unique within this session.
+                        id: (total_frames - index as i64),
+                        name,
+                        source: Some(Source {
+                            path: source_path.clone(),
+                            ..Default::default()
+                        }),
+                        line,
+                        column: 0,
                         ..Default::default()
-                    }),
-                    line,
-                    column: 0,
-                    ..Default::default()
-                }];
+                    })
+                    .collect();
                 (
                     ok_response(
                         req,
                         ResponseBody::StackTrace(responses::StackTraceResponse {
                             stack_frames,
-                            total_frames: Some(1),
+                            total_frames: Some(total_frames),
                         }),
                     ),
                     vec![],

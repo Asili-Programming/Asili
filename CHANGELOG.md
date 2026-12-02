@@ -26,6 +26,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   described the module as callable "ndani ya `wazi`" — a block form the language never had —
   rather than requiring a `#[wazi]` function, and `lib/std/syscall.asi` inherited the same text
   when generated.
+- **`pata-dap`'s `stackTrace` reports the real call chain (#138).** It always returned one frame
+  named `kuu` at the paused line, so after a step into another `kazi` the editor still showed
+  `kuu`, and never the callers. A debug build now records each statement's function and call
+  depth (`DebugHook::record_frame`), and `stackTrace` lists every live frame, innermost first,
+  with its function name and line, honoring `startFrame` and `levels`. Release builds are
+  unchanged.
 
 ## [0.8.0] - 2026-11-10
 

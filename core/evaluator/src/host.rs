@@ -180,6 +180,15 @@ extern "C" fn native_exec(
     let frame = unsafe { &mut *frame };
     let program = host.program;
     let op = &program.functions[function as usize].code[pc as usize];
+    // A statement mark of a debug build tells the debugger which function is executing at which
+    // call depth, so it can report the call chain (`DebugHook::stack_frames`).
+    if let (Opcode::Line { line, .. }, Some(hook)) = (op, &host.debug) {
+        hook.record_frame(
+            host.depth,
+            &program.functions[function as usize].name,
+            *line as usize,
+        );
+    }
     match host.exec_slow(op, frame) {
         Flow::Next => 0,
         flow @ Flow::Finish(_) => {

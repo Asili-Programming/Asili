@@ -40,6 +40,14 @@ enum StepMode {
     Out(u64),
 }
 
+/// One frame of the paused program's call stack: the `kazi` executing at that call depth and the
+/// source line it is at. A caller's line is the statement it was executing when it made the call.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DebugFrame {
+    pub function: String,
+    pub line: usize,
+}
+
 /// A running program's debug-control surface — implemented by `RealDebugHook` below (wired into
 /// native code's host by `run_main_with_debug_hook`) and, in `pata-dap`'s own test suite, by a canned test
 /// double exercising the DAP protocol layer independent of a real running program.
@@ -51,6 +59,16 @@ pub trait DebugHook: Send + Sync {
     /// this trait's shape independent of the host's frames.
     fn record_bindings(&self, bindings: Vec<(String, String)>);
     fn record_writable_names(&self, _names: Vec<String>) {}
+    /// Called by native code's host at every statement of a debug build (`Opcode::Line`), before
+    /// `should_pause_at`: the `kazi` named `function` is executing at call depth `call_depth`
+    /// (1 for the entry function) and is at `line`. A real hook keeps these so `stack_frames` can
+    /// report the call chain; the default records nothing.
+    fn record_frame(&self, _call_depth: u64, _function: &str, _line: usize) {}
+    /// The call stack of the paused program, outermost frame first (the entry function) and
+    /// innermost last. Empty when the hook does not track frames.
+    fn stack_frames(&self) -> Vec<DebugFrame> {
+        Vec::new()
+    }
     /// Called before executing the statement at `line`. Returning `true` means the caller
     /// (the host) should treat execution as having genuinely paused and later resumed —
     /// a real implementation blocks the calling thread internally (e.g. on a channel recv or a
@@ -131,6 +149,9 @@ pub struct RealDebugHook {
     /// `should_pause` itself blocks the calling (program) thread and can't be polled for its
     /// return value until it's already over.
     paused_at_line: AtomicI64,
+    /// The call stack as native code reported it (`record_frame`), outermost first: entry `i`
+    /// is the frame at call depth `i + 1`.
+    frames: Mutex<Vec<DebugFrame>>,
 }
 
 impl RealDebugHook {
@@ -148,6 +169,7 @@ impl RealDebugHook {
             pause_generation: AtomicI64::new(0),
             restart_requested: AtomicBool::new(false),
             paused_at_line: AtomicI64::new(-1),
+            frames: Mutex::new(Vec::new()),
         }
     }
 
@@ -181,6 +203,7 @@ impl RealDebugHook {
         *crate::sync::lock(&self.pause_reason) = None;
         *crate::sync::lock(&self.bindings) = Vec::new();
         *crate::sync::lock(&self.writable_names) = HashSet::new();
+        crate::sync::lock(&self.frames).clear();
         self.did_pause.store(false, Ordering::SeqCst);
     }
 }
@@ -198,6 +221,33 @@ impl DebugHook for RealDebugHook {
 
     fn record_writable_names(&self, names: Vec<String>) {
         *crate::sync::lock(&self.writable_names) = names.into_iter().collect();
+    }
+
+    fn record_frame(&self, call_depth: u64, function: &str, line: usize) {
+        // Frames deeper than `call_depth` belong to calls that have returned: drop them. Frames
+        // at or above it are live (their callers' last statement is the call that led here), so
+        // only this frame's name and line change. A function that never reached a statement
+        // (no `Opcode::Line` of its own) leaves an unnamed placeholder below its callee.
+        let depth = usize::try_from(call_depth).unwrap_or(usize::MAX).max(1);
+        let mut frames = crate::sync::lock(&self.frames);
+        frames.truncate(depth);
+        while frames.len() < depth {
+            frames.push(DebugFrame {
+                function: String::new(),
+                line: 0,
+            });
+        }
+        if let Some(top) = frames.last_mut() {
+            if top.function != function {
+                top.function.clear();
+                top.function.push_str(function);
+            }
+            top.line = line;
+        }
+    }
+
+    fn stack_frames(&self) -> Vec<DebugFrame> {
+        crate::sync::lock(&self.frames).clone()
     }
 
     fn should_pause(&self, line: usize) -> bool {
@@ -439,6 +489,65 @@ mod tests {
         hook.resume();
         assert!(pause_thread.join().unwrap());
         assert!(step_thread.join().unwrap());
+    }
+
+    #[test]
+    fn record_frame_keeps_the_live_call_chain_and_drops_returned_calls() {
+        let hook = RealDebugHook::new(Vec::new());
+        hook.record_frame(1, "kuu", 6);
+        hook.record_frame(2, "ndani", 2);
+        hook.record_frame(3, "ndani_zaidi", 9);
+        assert_eq!(
+            hook.stack_frames(),
+            vec![
+                DebugFrame {
+                    function: "kuu".into(),
+                    line: 6
+                },
+                DebugFrame {
+                    function: "ndani".into(),
+                    line: 2
+                },
+                DebugFrame {
+                    function: "ndani_zaidi".into(),
+                    line: 9
+                },
+            ]
+        );
+
+        // `ndani_zaidi` returns; `kuu` moves on to its next statement, and `ndani` is called
+        // again at the same depth: the old callee's frame is replaced, not kept.
+        hook.record_frame(2, "ndani", 2);
+        hook.record_frame(1, "kuu", 7);
+        hook.record_frame(2, "mwingine", 4);
+        assert_eq!(
+            hook.stack_frames(),
+            vec![
+                DebugFrame {
+                    function: "kuu".into(),
+                    line: 7
+                },
+                DebugFrame {
+                    function: "mwingine".into(),
+                    line: 4
+                },
+            ]
+        );
+
+        hook.reset_for_restart();
+        assert!(hook.stack_frames().is_empty());
+    }
+
+    #[test]
+    fn record_frame_fills_a_function_with_no_statements_with_a_placeholder() {
+        let hook = RealDebugHook::new(Vec::new());
+        hook.record_frame(1, "kuu", 3);
+        hook.record_frame(3, "ndani", 8);
+        let frames = hook.stack_frames();
+        assert_eq!(frames.len(), 3);
+        assert_eq!(frames[0].function, "kuu");
+        assert_eq!(frames[1].function, "");
+        assert_eq!(frames[2].function, "ndani");
     }
 
     #[test]

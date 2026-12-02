@@ -107,7 +107,7 @@ mod tests {
     use dap::prelude::*;
     use dap::requests::{
         ContinueArguments, EvaluateArguments, LaunchRequestArguments, RestartArguments,
-        SetBreakpointsArguments, SetVariableArguments,
+        SetBreakpointsArguments, SetVariableArguments, StackTraceArguments,
     };
     use dap::types::SourceBreakpoint;
     use std::io::Write;
@@ -115,6 +115,15 @@ mod tests {
 
     fn req(seq: i64, command: Command) -> Request {
         Request { seq, command }
+    }
+
+    /// Tests that run a real debuggee take this lock: `ProgramOutputCapture` is process-wide (a
+    /// later `begin` replaces an earlier sink), so two debuggees running at once would send each
+    /// other's `chapisha` output to the wrong session.
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn temp_as_file(name: &str, content: &str) -> std::path::PathBuf {
@@ -134,6 +143,7 @@ mod tests {
     /// loop sends as `output` events), not stdout that carries the protocol.
     #[test]
     fn debuggee_output_is_captured_for_the_client() {
+        let _serial = serial();
         let path = temp_as_file(
             "output",
             "kazi kuu(hoja: Orodha<Neno>) -> Tupu {\n  chapisha(\"habari\")\n}",
@@ -170,6 +180,7 @@ mod tests {
     /// `stackTrace`-facing state, not just the hook in isolation.
     #[test]
     fn configuration_done_launches_and_pauses_a_real_program_at_a_real_breakpoint() {
+        let _serial = serial();
         let path = temp_as_file(
             "pause",
             "kazi kuu(hoja: Orodha<Neno>) -> Tupu {\n  weka a = 1\n  weka b = 2\n  weka c = 3\n}",
@@ -291,6 +302,92 @@ mod tests {
             Some("Namba(1.0)")
         );
         session.hook().resume();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A breakpoint inside a called `kazi` makes `stackTrace` report the real call chain: the
+    /// callee first, then the `kuu` statement that called it, with their function names and
+    /// lines — not a single frame named after the entry point. `startFrame`/`levels` page it.
+    #[test]
+    fn stack_trace_reports_the_caller_chain_with_real_function_names() {
+        let _serial = serial();
+        let path = temp_as_file(
+            "stack",
+            "kazi ndani(x: Namba) -> Namba {\n  weka y = x + 1\n  rejesha y\n}\n\
+             kazi kuu(hoja: Orodha<Neno>) -> Tupu {\n  weka a = ndani(1)\n  weka b = 2\n}",
+        );
+        let session = real_session();
+
+        let mut launch_args = LaunchRequestArguments::default();
+        let mut data = serde_json::Map::new();
+        data.insert(
+            "program".to_string(),
+            serde_json::json!(path.to_string_lossy()),
+        );
+        launch_args.additional_data = Some(serde_json::Value::Object(data));
+        session.handle(&req(1, Command::Launch(launch_args)));
+
+        let mut bp_args = SetBreakpointsArguments::default();
+        bp_args.breakpoints = Some(vec![SourceBreakpoint {
+            line: 2,
+            ..Default::default()
+        }]);
+        session.handle(&req(2, Command::SetBreakpoints(bp_args)));
+        session.handle(&req(3, Command::ConfigurationDone));
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while session.hook().paused_at_line() != Some(2) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "breakpoint inside `ndani` never fired within 5s"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let stack_trace = |seq: i64, start_frame: Option<i64>, levels: Option<i64>| {
+            let (response, _) = session.handle(&req(
+                seq,
+                Command::StackTrace(StackTraceArguments {
+                    thread_id: 1,
+                    start_frame,
+                    levels,
+                    format: None,
+                }),
+            ));
+            assert!(response.success);
+            let Some(ResponseBody::StackTrace(body)) = response.body else {
+                panic!("expected StackTrace body")
+            };
+            body
+        };
+
+        let body = stack_trace(4, None, None);
+        assert_eq!(body.total_frames, Some(2));
+        let frames: Vec<(&str, i64)> = body
+            .stack_frames
+            .iter()
+            .map(|frame| (frame.name.as_str(), frame.line))
+            .collect();
+        assert_eq!(frames, vec![("ndani", 2), ("kuu", 6)]);
+        assert!(body.stack_frames.iter().all(|frame| frame
+            .source
+            .as_ref()
+            .and_then(|s| s.path.as_deref())
+            == Some(path.to_string_lossy().as_ref())));
+
+        let page = stack_trace(5, Some(1), Some(1));
+        assert_eq!(page.total_frames, Some(2));
+        assert_eq!(page.stack_frames.len(), 1);
+        assert_eq!(page.stack_frames[0].name, "kuu");
+        assert_eq!(page.stack_frames[0].line, 6);
+
+        session.handle(&req(
+            6,
+            Command::Continue(ContinueArguments {
+                thread_id: 1,
+                single_thread: None,
+            }),
+        ));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }
