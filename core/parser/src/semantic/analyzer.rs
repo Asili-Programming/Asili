@@ -6,6 +6,54 @@ use crate::{
     ImportPath, Module, Pattern, Stmt, TypeExpr, UnaryOp, ValueType,
 };
 
+/// Whether a block always leaves the statement that contains it (its last statement is
+/// `rejesha`, `vunja` or `endelea`), so nothing after that statement runs after its moves.
+fn block_diverges(block: &Block) -> bool {
+    matches!(
+        block.statements.last(),
+        Some(Stmt::Return { .. } | Stmt::Break { .. } | Stmt::Continue { .. })
+    )
+}
+
+/// The move state of every binding in `scopes`: (scope index, name, moved, moved at).
+type MoveState = Vec<(usize, String, bool, Option<Span>)>;
+
+fn move_state(scopes: &[HashMap<String, Binding>]) -> MoveState {
+    scopes
+        .iter()
+        .enumerate()
+        .flat_map(|(i, scope)| {
+            scope
+                .iter()
+                .map(move |(name, b)| (i, name.clone(), b.moved, b.moved_at.clone()))
+        })
+        .collect()
+}
+
+fn apply_move_state(scopes: &mut [HashMap<String, Binding>], state: &MoveState) {
+    for (i, name, moved, moved_at) in state {
+        if let Some(b) = scopes.get_mut(*i).and_then(|scope| scope.get_mut(name)) {
+            b.moved = *moved;
+            b.moved_at = moved_at.clone();
+        }
+    }
+}
+
+/// `acc` after either path: a binding is moved if it is moved on either.
+fn join_moves(acc: &mut MoveState, other: &MoveState) {
+    for entry in acc.iter_mut() {
+        let theirs = other
+            .iter()
+            .find(|t| t.0 == entry.0 && t.1 == entry.1);
+        if let Some(theirs) = theirs {
+            if theirs.2 && !entry.2 {
+                entry.2 = true;
+                entry.3 = theirs.3.clone();
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Binding {
     ty: ValueType,
@@ -819,8 +867,18 @@ impl<'a> Analyzer<'a> {
                             .with_span(*line, 1),
                     );
                 }
+                // Each branch starts from the move state after its condition. A branch that
+                // falls through contributes its moves to the code after the `ikiwa`; one that
+                // always leaves (`rejesha`, `vunja`, `endelea`) contributes none.
+                let mut outcomes: Vec<MoveState> = Vec::new();
+                let state = move_state(scopes);
                 self.check_block(then_block, scopes, return_type, false);
+                if !block_diverges(then_block) {
+                    outcomes.push(move_state(scopes));
+                }
+                apply_move_state(scopes, &state);
                 for (c, b) in else_if {
+                    apply_move_state(scopes, &state);
                     let ty = self.check_expr(*c, scopes, UseMode::Move);
                     if ty != ValueType::Ukweli {
                         self.errors.push(
@@ -829,10 +887,28 @@ impl<'a> Analyzer<'a> {
                                 .with_span(*line, 1),
                         );
                     }
+                    let state = move_state(scopes);
                     self.check_block(b, scopes, return_type, false);
+                    if !block_diverges(b) {
+                        outcomes.push(move_state(scopes));
+                    }
+                    apply_move_state(scopes, &state);
                 }
-                if let Some(b) = else_block {
-                    self.check_block(b, scopes, return_type, false);
+                match else_block {
+                    Some(b) => {
+                        self.check_block(b, scopes, return_type, false);
+                        if !block_diverges(b) {
+                            outcomes.push(move_state(scopes));
+                        }
+                    }
+                    // No `else`: the condition being false falls through with no moves.
+                    None => outcomes.push(move_state(scopes)),
+                }
+                if let Some(joined) = outcomes.into_iter().reduce(|mut acc, next| {
+                    join_moves(&mut acc, &next);
+                    acc
+                }) {
+                    apply_move_state(scopes, &joined);
                 }
             }
             Stmt::While {

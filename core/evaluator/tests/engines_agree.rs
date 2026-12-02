@@ -1323,3 +1323,24 @@ fn for_in_list_sees_the_list_as_it_was_at_loop_start() {
         &["kusoma", "kiota", "kuongeza", "kubadili", "kivuli"],
     );
 }
+
+/// `sakafu` of a value that joins from two branches must floor the value of whichever branch ran,
+/// not the division that happens to come just before it in the bytecode.
+#[test]
+fn floor_of_a_branch_joined_value_floors_the_branch_taken() {
+    agree(
+        "floor_join",
+        r#"
+        kazi t() -> Orodha<Namba> {
+            weka xs: Orodha<Namba> = [1, 0]
+            weka a: Namba = 9
+            weka r: Orodha<Namba> = []
+            kwa i katika [0, 1] {
+                r.ongeza(sakafu(ikiwa xs[i] > 0 { 7 } vinginevyo { a / 2 }))
+            }
+            rejesha r
+        }
+        "#,
+        &["t"],
+    );
+}

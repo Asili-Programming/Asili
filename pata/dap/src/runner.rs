@@ -40,6 +40,7 @@ pub fn real_session() -> Arc<DapSession<RealDebugHook>> {
             }
         }
         hook_for_callback.reset_for_restart();
+        program_output.start_run();
         *thread = launch_program(
             Arc::clone(&hook_for_callback),
             breakpoint_lines,
@@ -90,13 +91,24 @@ fn launch_program(
     };
 
     hook.set_breakpoints(breakpoint_lines.into_iter().map(|l| l as usize).collect());
+    let sink = Arc::clone(&output);
     Some(std::thread::spawn(move || {
         // The program's `chapisha` output goes to the client as `output` events, not stdout,
         // which carries the protocol.
-        let _capture = ProgramOutputCapture::begin(Box::new(move |text: &str| {
-            output.push(text.to_string());
-        }));
-        let _ = asili_evaluator::run_main_with_debug_hook(&module, Vec::new(), hook);
+        let exit_code = {
+            let _capture = ProgramOutputCapture::begin(Box::new(move |text: &str| {
+                sink.push(text.to_string());
+            }));
+            match asili_evaluator::run_main_with_debug_hook(&module, Vec::new(), hook) {
+                Ok(_) => 0,
+                Err(error) => {
+                    // The client sees why the program stopped, on its stderr.
+                    output.push_error(error.to_string());
+                    1
+                }
+            }
+        };
+        output.finish(exit_code);
     }))
 }
 
@@ -168,7 +180,7 @@ mod tests {
                 std::time::Instant::now() < deadline,
                 "debuggee printed nothing captured within 5s"
             );
-            captured.extend(program_output.take());
+            captured.extend(program_output.take().into_iter().map(|line| line.text));
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(captured, vec!["habari".to_string()]);
@@ -308,6 +320,65 @@ mod tests {
     /// A breakpoint inside a called `kazi` makes `stackTrace` report the real call chain: the
     /// callee first, then the `kuu` statement that called it, with their function names and
     /// lines — not a single frame named after the entry point. `startFrame`/`levels` page it.
+    /// A sawia task's calls have their own frames: a breakpoint in the function that spawned and
+    /// waited for the task reports that function's own call chain, not the task's.
+    #[test]
+    fn stack_trace_of_a_sawia_spawner_is_not_disturbed_by_its_task() {
+        let _serial = serial();
+        let path = temp_as_file(
+            "sawia_stack",
+            "sawia kazi mtoto() -> Namba {\n  rejesha 1\n}\n\
+             kazi ndani() -> Namba {\n  weka h = mtoto()\n  weka v = subiri h\n  rejesha v\n}\n\
+             kazi kuu(hoja: Orodha<Neno>) -> Tupu {\n  weka r = ndani()\n}",
+        );
+        let session = real_session();
+
+        let mut launch_args = LaunchRequestArguments::default();
+        let mut data = serde_json::Map::new();
+        data.insert(
+            "program".to_string(),
+            serde_json::json!(path.to_string_lossy()),
+        );
+        launch_args.additional_data = Some(serde_json::Value::Object(data));
+        session.handle(&req(1, Command::Launch(launch_args)));
+
+        let mut bp_args = SetBreakpointsArguments::default();
+        bp_args.breakpoints = Some(vec![SourceBreakpoint {
+            line: 7,
+            ..Default::default()
+        }]);
+        session.handle(&req(2, Command::SetBreakpoints(bp_args)));
+        session.handle(&req(3, Command::ConfigurationDone));
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while session.hook().paused_at_line() != Some(7) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "breakpoint inside `ndani` never fired within 5s"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let (response, _) = session.handle(&req(
+            4,
+            Command::StackTrace(StackTraceArguments {
+                thread_id: 1,
+                start_frame: None,
+                levels: None,
+                format: None,
+            }),
+        ));
+        let Some(ResponseBody::StackTrace(body)) = response.body else {
+            panic!("expected StackTrace body")
+        };
+        let frames: Vec<(&str, i64)> = body
+            .stack_frames
+            .iter()
+            .map(|frame| (frame.name.as_str(), frame.line))
+            .collect();
+        assert_eq!(frames, vec![("ndani", 7), ("kuu", 10)]);
+    }
+
     #[test]
     fn stack_trace_reports_the_caller_chain_with_real_function_names() {
         let _serial = serial();

@@ -19,9 +19,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- **`herufi_kwa` on ASCII text is a byte index.** It walked graphemes from the start on
-  every call, so a loop over it was quadratic (10k calls on one string took almost a second). ASCII
-  text now indexes directly; other text keeps the grapheme walk.
+- **`sakafu(...)` of a value joined from two branches floors the branch that ran.** Native code
+  took `sakafu(ikiwa c { 7 } vinginevyo { a / 2 })` for an integer division of the else branch,
+  so the first branch gave 4 instead of 7. A division now counts only when it is the sole way into
+  the `sakafu`.
+- **Moves in a branch that always leaves end with it.** A branch ending in `rejesha`, `vunja` or
+  `endelea` no longer moves its variables for the code after the `ikiwa`; the analyzer reported a
+  false `SEM040` for them.
+- **Text indexes follow the docs.** `herufi_kwa` returns `Hamna` for a negative or fractional
+  index; `kata` clamps a negative `mwisho` to 0; `tafuta` reports the grapheme that holds a match.
+- **DAP: output, run end and errors.** Program output is sent in the order it was printed, before
+  the stop it led to, and output printed just before a disconnect is kept. A run that finishes
+  sends `exited` and `terminated`; a runtime error is shown on stderr. An unparseable request is
+  skipped instead of ending the adapter. A breakpoint's stack is no longer truncated by the calls of
+  a `sawia` task it waited on.
+- **Nested program output captures restore the outer one.** A finished capture hands output back
+  to the capture beneath it; it no longer clears it, so another debug session cannot leave output
+  printed raw to stdout.
+- **`herufi_kwa` on ASCII text scans only up to the index.** It walked graphemes from the start on
+  every call; ASCII text now reads the byte at the index, after scanning the prefix up to it. A loop
+  over the whole text is still quadratic until the text header records that it is ASCII.
 - **The debuggee's output no longer corrupts the DAP stream.** `pata-dap` runs the program in
   its own process and its stdout carries the protocol, so every `chapisha` broke the editor's
   session. Program output now reaches the client as DAP `output` events (category `stdout`), via

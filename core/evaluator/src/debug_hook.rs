@@ -22,7 +22,7 @@
     )
 )]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -149,9 +149,12 @@ pub struct RealDebugHook {
     /// `should_pause` itself blocks the calling (program) thread and can't be polled for its
     /// return value until it's already over.
     paused_at_line: AtomicI64,
-    /// The call stack as native code reported it (`record_frame`), outermost first: entry `i`
-    /// is the frame at call depth `i + 1`.
-    frames: Mutex<Vec<DebugFrame>>,
+    /// The call stack of each running context (`record_frame`), keyed by the context's
+    /// `kazi_sawia::task_key`, outermost first: entry `i` is the frame at call depth `i + 1`. A
+    /// task's calls start again at depth 1, so each context keeps its own stack.
+    frames: Mutex<HashMap<usize, Vec<DebugFrame>>>,
+    /// The context that paused last: the one `stack_frames` reports.
+    paused_context: std::sync::atomic::AtomicUsize,
 }
 
 impl RealDebugHook {
@@ -169,7 +172,8 @@ impl RealDebugHook {
             pause_generation: AtomicI64::new(0),
             restart_requested: AtomicBool::new(false),
             paused_at_line: AtomicI64::new(-1),
-            frames: Mutex::new(Vec::new()),
+            frames: Mutex::new(HashMap::new()),
+            paused_context: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
@@ -204,6 +208,7 @@ impl RealDebugHook {
         *crate::sync::lock(&self.bindings) = Vec::new();
         *crate::sync::lock(&self.writable_names) = HashSet::new();
         crate::sync::lock(&self.frames).clear();
+        self.paused_context.store(0, Ordering::SeqCst);
         self.did_pause.store(false, Ordering::SeqCst);
     }
 }
@@ -229,7 +234,8 @@ impl DebugHook for RealDebugHook {
         // only this frame's name and line change. A function that never reached a statement
         // (no `Opcode::Line` of its own) leaves an unnamed placeholder below its callee.
         let depth = usize::try_from(call_depth).unwrap_or(usize::MAX).max(1);
-        let mut frames = crate::sync::lock(&self.frames);
+        let mut all = crate::sync::lock(&self.frames);
+        let frames = all.entry(crate::kazi_sawia::task_key()).or_default();
         frames.truncate(depth);
         while frames.len() < depth {
             frames.push(DebugFrame {
@@ -247,7 +253,11 @@ impl DebugHook for RealDebugHook {
     }
 
     fn stack_frames(&self) -> Vec<DebugFrame> {
-        crate::sync::lock(&self.frames).clone()
+        let context = self.paused_context.load(Ordering::SeqCst);
+        crate::sync::lock(&self.frames)
+            .get(&context)
+            .cloned()
+            .unwrap_or_default()
     }
 
     fn should_pause(&self, line: usize) -> bool {
@@ -283,6 +293,8 @@ impl DebugHook for RealDebugHook {
         self.paused_depth.store(call_depth as i64, Ordering::SeqCst);
         self.did_pause.store(true, Ordering::SeqCst);
         self.paused_at_line.store(line as i64, Ordering::SeqCst);
+        self.paused_context
+            .store(crate::kazi_sawia::task_key(), Ordering::SeqCst);
         let (lock, cvar) = &*self.paused;
         let mut is_paused = crate::sync::lock(&lock);
         *is_paused = true;

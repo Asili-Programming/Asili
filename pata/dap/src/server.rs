@@ -20,7 +20,7 @@
 //! `SetBreakpoints`/`StackTrace` responses, independent of however a real hook tracks the same
 //! information on the evaluator side.
 
-use dap::events::{ContinuedEventBody, Event, OutputEventBody, StoppedEventBody};
+use dap::events::{ContinuedEventBody, Event, ExitedEventBody, OutputEventBody, StoppedEventBody};
 use dap::prelude::*;
 use dap::types::{
     Breakpoint, Capabilities, OutputEventCategory, Scope, Source, StackFrame, StoppedEventReason,
@@ -38,22 +38,72 @@ use asili_evaluator::debug_hook::{DebugHook, DebugPauseReason};
 /// Program output captured while the debuggee runs. The debuggee's thread pushes lines; the
 /// monitor thread in `run_session` drains them as DAP `output` events, so they never share
 /// stdout with the protocol stream.
+/// One line the debuggee produced: printed (`chapisha`), or an error that stopped it.
+pub struct ProgramLine {
+    pub stderr: bool,
+    pub text: String,
+}
+
+/// What the debuggee produces on its own thread, and how its run ended, for the server loop to
+/// send to the client.
 #[derive(Default)]
-pub struct ProgramOutput(std::sync::Mutex<Vec<String>>);
+pub struct ProgramOutput {
+    lines: std::sync::Mutex<Vec<ProgramLine>>,
+    /// The run's thread has ended (see `finish`).
+    finished: AtomicBool,
+    exit_code: std::sync::atomic::AtomicI64,
+    /// The run's `terminated` event has been claimed (see `claim_terminated`).
+    terminated: AtomicBool,
+}
 
 impl ProgramOutput {
-    pub fn push(&self, line: String) {
-        if let Ok(mut lines) = self.0.lock() {
-            lines.push(line);
+    pub fn push(&self, text: String) {
+        self.add(false, text);
+    }
+
+    /// An error that stopped the run, reported on the client's stderr.
+    pub fn push_error(&self, text: String) {
+        self.add(true, text);
+    }
+
+    fn add(&self, stderr: bool, text: String) {
+        if let Ok(mut lines) = self.lines.lock() {
+            lines.push(ProgramLine { stderr, text });
         }
     }
 
-    /// Remove and return every line captured so far.
-    pub fn take(&self) -> Vec<String> {
-        self.0
+    /// Remove and return every line captured so far, in the order it was produced.
+    pub fn take(&self) -> Vec<ProgramLine> {
+        self.lines
             .lock()
             .map(|mut lines| std::mem::take(&mut *lines))
             .unwrap_or_default()
+    }
+
+    /// A new run is starting: it has not ended and has no `terminated` event yet.
+    pub fn start_run(&self) {
+        self.finished.store(false, Ordering::SeqCst);
+        self.terminated.store(false, Ordering::SeqCst);
+    }
+
+    /// The run's thread has ended with `exit_code`. Called after all its output is pushed.
+    pub fn finish(&self, exit_code: i64) {
+        self.exit_code.store(exit_code, Ordering::SeqCst);
+        self.finished.store(true, Ordering::SeqCst);
+    }
+
+    /// The exit code, once the run has ended.
+    pub fn exit_code(&self) -> Option<i64> {
+        if self.finished.load(Ordering::SeqCst) {
+            Some(self.exit_code.load(Ordering::SeqCst))
+        } else {
+            None
+        }
+    }
+
+    /// Claim the run's one `terminated` event: true for the first claim only.
+    pub fn claim_terminated(&self) -> bool {
+        !self.terminated.swap(true, Ordering::SeqCst)
     }
 }
 
@@ -399,7 +449,14 @@ impl<H: DebugHook> DapSession<H> {
                     vec![],
                 )
             }
-            Command::Disconnect(_) => (ack(req), vec![Event::Terminated(None)]),
+            Command::Disconnect(_) => {
+                let events = if self.program_output.claim_terminated() {
+                    vec![Event::Terminated(None)]
+                } else {
+                    Vec::new()
+                };
+                (ack(req), events)
+            }
             other => (
                 req.clone()
                     .error(&format!("amri haijatekelezwa: {}", command_name(other))),
@@ -487,6 +544,8 @@ where
 {
     let mut server = dap::server::Server::new(BufReader::new(input), BufWriter::new(output));
     let output = Arc::clone(&server.output);
+    let output_after = Arc::clone(&output);
+    let program_after = session.program_output_handle();
     let paused_at_line = session.paused_at_line_handle();
     let program_output = session.program_output_handle();
     let session_for_monitor = Arc::clone(&session);
@@ -496,13 +555,22 @@ where
         let monitor = scope.spawn(move || {
             let mut previous_generation = 0;
             while !monitor_stop.load(Ordering::SeqCst) {
+                // Read the pause and run state before draining output: whatever the debuggee
+                // printed before it paused or ended is then already captured, so it is sent first.
                 let line = session_for_monitor
                     .hook()
                     .paused_at_line()
                     .map_or(0, |line| line as i64);
                 paused_at_line.store(line, Ordering::SeqCst);
                 let generation = session_for_monitor.hook().pause_generation();
-                if line > 0 && generation > previous_generation {
+                let stopped = line > 0 && generation > previous_generation;
+                if line > 0 {
+                    previous_generation = generation;
+                }
+                if !flush_run(&output, &program_output) {
+                    break;
+                }
+                if stopped {
                     let reason = match session_for_monitor.hook().pause_reason() {
                         Some(DebugPauseReason::Step) => StoppedEventReason::Step,
                         Some(DebugPauseReason::Pause) => StoppedEventReason::Pause,
@@ -517,39 +585,8 @@ where
                         all_threads_stopped: Some(true),
                         hit_breakpoint_ids: None,
                     });
-                    match output.lock() {
-                        Ok(mut output) => {
-                            if let Err(error) = output.send_event(event) {
-                                eprintln!("pata-dap: failed to send stopped event: {error}");
-                                break;
-                            }
-                        }
-                        Err(_) => {
-                            eprintln!("pata-dap: failed to lock DAP output for stopped event");
-                            break;
-                        }
-                    }
-                }
-                if line > 0 {
-                    previous_generation = generation;
-                }
-                for text in program_output.take() {
-                    let event = Event::Output(OutputEventBody {
-                        category: Some(OutputEventCategory::Stdout),
-                        output: format!("{text}\n"),
-                        ..Default::default()
-                    });
-                    match output.lock() {
-                        Ok(mut output) => {
-                            if let Err(error) = output.send_event(event) {
-                                eprintln!("pata-dap: failed to send output event: {error}");
-                                return;
-                            }
-                        }
-                        Err(_) => {
-                            eprintln!("pata-dap: failed to lock DAP output for output event");
-                            return;
-                        }
+                    if !send(&output, event, "stopped") {
+                        break;
                     }
                 }
                 std::thread::sleep(Duration::from_millis(10));
@@ -574,14 +611,78 @@ where
                     }
                 }
                 Ok(None) => break,
-                Err(_) => break,
+                // A request that does not parse is skipped; the rest of the stream still works.
+                Err(dap::errors::ServerError::ParseError(error)) => {
+                    eprintln!("pata-dap: ombi lisilosomeka: {error:?}");
+                }
+                Err(error) => {
+                    eprintln!("pata-dap: hitilafu ya kusoma: {error}");
+                    break;
+                }
             }
         }
         stop_monitor.store(true, Ordering::SeqCst);
         if monitor.join().is_err() {
             eprintln!("pata-dap: stopped-event monitor thread panicked");
         }
+        // Output and the run's end that came after the monitor's last pass (a disconnect can
+        // arrive within one of its ticks of the debuggee printing).
+        flush_run(&output_after, &program_after);
     });
+}
+
+/// Send one event; false when the client has gone away.
+fn send<W: Write + Send>(
+    output: &std::sync::Mutex<dap::server::ServerOutput<W>>,
+    event: Event,
+    what: &str,
+) -> bool {
+    match output.lock() {
+        Ok(mut output) => match output.send_event(event) {
+            Ok(()) => true,
+            Err(error) => {
+                eprintln!("pata-dap: failed to send {what} event: {error}");
+                false
+            }
+        },
+        Err(_) => {
+            eprintln!("pata-dap: failed to lock DAP output for {what} event");
+            false
+        }
+    }
+}
+
+/// Send what the debuggee has printed as `output` events, in order, then — once its run has
+/// ended — `exited` and `terminated` (the first claim only). The run's end is read before the
+/// output is taken, so a finished run's output is all sent. False when the client has gone away.
+fn flush_run<W: Write + Send>(
+    output: &std::sync::Mutex<dap::server::ServerOutput<W>>,
+    program: &ProgramOutput,
+) -> bool {
+    let exit_code = program.exit_code();
+    for line in program.take() {
+        let category = if line.stderr {
+            OutputEventCategory::Stderr
+        } else {
+            OutputEventCategory::Stdout
+        };
+        let event = Event::Output(OutputEventBody {
+            category: Some(category),
+            output: format!("{}\n", line.text),
+            ..Default::default()
+        });
+        if !send(output, event, "output") {
+            return false;
+        }
+    }
+    if let Some(exit_code) = exit_code {
+        if program.claim_terminated() {
+            let exited = Event::Exited(ExitedEventBody { exit_code });
+            return send(output, exited, "exited")
+                && send(output, Event::Terminated(None), "terminated");
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -812,5 +913,76 @@ mod tests {
             "output should be real wire-protocol framed, got: {output_str}"
         );
         assert!(output_str.contains("\"success\":true"), "got: {output_str}");
+    }
+}
+
+#[cfg(test)]
+mod run_end_tests {
+    use super::*;
+
+    /// A writer whose bytes the test can read back after the server has written to it.
+    #[derive(Clone, Default)]
+    struct Shared(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl Write for Shared {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The events a server wrote, as their JSON bodies.
+    fn written(shared: &Shared) -> String {
+        String::from_utf8(shared.0.lock().unwrap().clone()).unwrap()
+    }
+
+    /// A run that printed, then stopped with an error, is sent in order: its stdout lines, its
+    /// error on stderr, then `exited` with the exit code and one `terminated`. Repeated flushes
+    /// send nothing more.
+    #[test]
+    fn a_finished_run_sends_its_output_then_exited_and_terminated_once() {
+        let shared = Shared::default();
+        let server = dap::server::Server::new(std::io::BufReader::new(std::io::empty()), std::io::BufWriter::new(shared.clone()));
+        let program = ProgramOutput::default();
+        program.start_run();
+        program.push("kabla".to_string());
+        program.push_error("boom".to_string());
+        program.finish(1);
+
+        assert!(flush_run(&server.output, &program));
+        assert!(flush_run(&server.output, &program));
+
+        let out = written(&shared);
+        let kabla = out.find("kabla").expect("stdout line sent");
+        let boom = out.find("boom").expect("error sent");
+        let exited = out.find("\"exited\"").expect("exited sent");
+        assert!(kabla < boom && boom < exited, "{out}");
+        assert!(out.contains("\"stderr\""), "{out}");
+        assert!(out.contains("\"exitCode\":1"), "{out}");
+        assert_eq!(out.matches("\"terminated\"").count(), 1, "{out}");
+    }
+
+    /// A run still going sends its output but no `exited`, and a new run starts over.
+    #[test]
+    fn a_running_program_sends_no_exit_and_a_new_run_resets() {
+        let shared = Shared::default();
+        let server = dap::server::Server::new(std::io::BufReader::new(std::io::empty()), std::io::BufWriter::new(shared.clone()));
+        let program = ProgramOutput::default();
+        program.start_run();
+        program.push("a".to_string());
+        assert!(flush_run(&server.output, &program));
+        assert!(!written(&shared).contains("exited"));
+        assert_eq!(program.exit_code(), None);
+
+        program.finish(0);
+        assert!(flush_run(&server.output, &program));
+        assert!(written(&shared).contains("\"exited\""));
+
+        program.start_run();
+        assert_eq!(program.exit_code(), None);
+        assert!(program.claim_terminated());
     }
 }

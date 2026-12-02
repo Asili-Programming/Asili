@@ -242,25 +242,23 @@ pub(crate) fn pure_method(
         (Value::Neno(s), "clona") => Ok(Value::Neno(s.clone())),
         (Value::Neno(s), "urefu") => Ok(Value::Namba(grapheme_count(s) as f64)),
         (Value::Neno(s), "herufi_kwa") => {
-            // Grapheme-indexed, matching .urefu()'s existing counting convention (not
-            // byte or codepoint index) — a tokenizer walking "what's at position N"
-            // wants the same units .urefu() reports N in.
-            let idx = args_val
-                .first()
-                .and_then(value::as_f64)
-                .map(|n| n as i64)
-                .unwrap_or(-1);
-            let ch = if idx < 0 {
-                None
-            } else if plain_ascii(s.as_bytes()) {
-                // Every byte is one grapheme here, so the index is a byte offset: O(1) after
-                // the scan, instead of walking graphemes from the start on every call.
-                s.as_bytes().get(idx as usize).map(|&b| b as char)
-            } else {
-                s.graphemes(true)
-                    .nth(idx as usize)
-                    .and_then(|g| g.chars().next())
-            };
+            // Grapheme-indexed, matching .urefu()'s counting convention. A whole, non-negative
+            // index only: anything else is out of range.
+            let ch = exact_index(args_val, 0).and_then(|idx| {
+                let bytes = s.as_bytes();
+                if bytes
+                    .get(..idx.saturating_add(1))
+                    .is_some_and(plain_ascii)
+                {
+                    // ASCII up to `idx` with no CR-LF pair: each byte there is one grapheme, so
+                    // the index is a byte offset. Only the prefix is scanned.
+                    bytes.get(idx).map(|&b| b as char)
+                } else {
+                    s.graphemes(true)
+                        .nth(idx)
+                        .and_then(|g| g.chars().next())
+                }
+            });
             Ok(Value::Chaguo(ch.map(|c| Box::new(Value::Herufi(c)))))
         }
         (Value::Neno(s), "biti_ngapi") => Ok(Value::Namba(s.len() as f64)),
@@ -272,11 +270,16 @@ pub(crate) fn pure_method(
             Ok(Value::neno(out))
         }
         (Value::Neno(s), "kata") => {
-            // Characters `mwanzo..mwisho`, counted as `urefu` counts them.
+            // Characters `mwanzo..mwisho`, counted as `urefu` counts them. A missing `mwisho`
+            // runs to the end; a negative bound is clamped to 0.
+            let mwisho = args_val
+                .get(1)
+                .and_then(value::as_f64)
+                .map(|n| if n >= 0.0 { n as usize } else { 0 });
             Ok(Value::neno(char_slice(
                 s,
                 arg_index(args_val, 0).unwrap_or(0),
-                arg_index(args_val, 1),
+                mwisho,
             )))
         }
         (Value::Neno(s), "tafuta") => {
@@ -284,9 +287,18 @@ pub(crate) fn pure_method(
                 .first()
                 .and_then(value::as_string)
                 .unwrap_or_default();
-            // The character position (as `urefu` and `kata` count), not the byte offset.
+            // The character position (as `urefu` and `kata` count), not the byte offset. A match
+            // inside a grapheme (a combining mark, the LF of CR LF) reports that grapheme.
             Ok(Value::Chaguo(s.find(&sub).map(|at| {
-                Box::new(Value::Namba(grapheme_count(&s[..at]) as f64))
+                let start = if at == s.len() {
+                    at
+                } else {
+                    s.grapheme_indices(true)
+                        .take_while(|(i, _)| *i <= at)
+                        .last()
+                        .map_or(0, |(i, _)| i)
+                };
+                Box::new(Value::Namba(grapheme_count(&s[..start]) as f64))
             })))
         }
         (Value::Neno(s), "safisha") => Ok(trimmed(s, s.trim())),
@@ -777,6 +789,15 @@ pub(crate) fn pure_method(
 }
 
 /// Argument `i` as a non-negative whole number (an index or a length).
+/// A whole, non-negative index argument at `i` (`None` for a missing or any other value).
+fn exact_index(args_val: &[Value], i: usize) -> Option<usize> {
+    args_val
+        .get(i)
+        .and_then(value::as_f64)
+        .filter(|n| n.is_finite() && *n >= 0.0 && n.fract() == 0.0)
+        .map(|n| n as usize)
+}
+
 fn arg_index(args_val: &[Value], i: usize) -> Option<usize> {
     args_val
         .get(i)
@@ -1705,6 +1726,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Index arguments that are not whole non-negative numbers are out of range, `kata` clamps a
+    /// negative `mwisho` to 0, and `tafuta` reports the grapheme that holds a match.
+    #[test]
+    fn text_index_edges_follow_the_docs() {
+        let call = |s: &str, m: &str, args: &[Value]| pure_method(&Value::neno(s), m, args);
+        for bad in [-0.5, -1.0, 1.5, f64::NAN, f64::INFINITY] {
+            assert!(
+                matches!(call("abc", "herufi_kwa", &[Value::Namba(bad)]), Ok(Value::Chaguo(None))),
+                "{bad}"
+            );
+        }
+        assert!(matches!(
+            call("abcdef", "kata", &[Value::Namba(2.0), Value::Namba(-1.0)]),
+            Ok(Value::Neno(t)) if t.is_empty()
+        ));
+        assert!(matches!(
+            call("abcdef", "kata", &[Value::Namba(2.0)]),
+            Ok(Value::Neno(t)) if &*t == "cdef"
+        ));
+        assert!(matches!(
+            call("a\r\nb", "tafuta", &[Value::neno("\n")]),
+            Ok(Value::Chaguo(Some(n))) if matches!(*n, Value::Namba(x) if x == 1.0)
+        ));
+        assert!(matches!(
+            call("e\u{301}", "tafuta", &[Value::neno("\u{301}")]),
+            Ok(Value::Chaguo(Some(n))) if matches!(*n, Value::Namba(x) if x == 0.0)
+        ));
+        // Early indexes into a long ASCII text with a CR at its end: only the prefix is scanned.
+        let mut long = "a".repeat(1 << 20);
+        long.push('\r');
+        assert!(matches!(
+            call(&long, "herufi_kwa", &[Value::Namba(0.0)]),
+            Ok(Value::Chaguo(Some(c))) if matches!(*c, Value::Herufi('a'))
+        ));
     }
 
     #[test]
