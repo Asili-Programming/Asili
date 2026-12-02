@@ -36,7 +36,7 @@ Per [spec/07-execution-and-roadmap.md](../spec/07-execution-and-roadmap.md)'s ph
 
 ### Phase II — Synthesis (LSP, Wasm, tooling)
 
-- [x] `linganisha`, `jaribu`/`?`, `Sifa` (traits), `Jumla<T>` (enums as a real `Value` variant),
+- [x] `linganisha`, `jaribu`/`?`, `Sifa` (traits), `jenum` (enums as a real `Value` variant),
       `#[jaribio]` (test runner)
 - [x] `#[sharti(lengo = "...")]` conditional compilation — predicate parser + pipeline filter
       pass; `pata.toml [jenga] lengo` / `pata jenga --lengo` select the build target. See

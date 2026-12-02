@@ -71,8 +71,8 @@ The right column is the file (or files) to update **in the same pass** — never
   on the wiki page) and say so in both places' commit messages. A wiki page that's quietly more
   accurate than the `docs/` file it's derived from is a bug, not a feature — they're supposed to
   say the same thing. Four such discrepancies were found and only *noted* (not yet fixed in
-  `docs/`) when the wiki was first built on 2026-09-13 — fix these the next time you touch the
-  relevant page or file:
+  `docs/`) when the wiki was first built on 2026-09-13. All four are fixed in `docs/` now; the list
+  is kept as the record:
   1. `README.md`'s `sambamba` stdlib functions (`anza_mwendo`/`subiri_mwendo`) are stale — real
      builtins are `tenda`/`subiri_tenda`/`njia`/`fungo`. Fix in `README.md`, reflected already in
      wiki's Concurrency-and-Async.

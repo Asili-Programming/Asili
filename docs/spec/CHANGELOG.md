@@ -4,6 +4,8 @@ All notable changes to the Asili specification are recorded here.
 
 ## Unreleased
 
+- Type system ([04-type-system.md](04-type-system.md)): the generics entry is named `Generics (<T>)`
+  instead of `Jumla<T>`; `Jumla<T>` is not a keyword or type (enums are `jenum`).
 - Execution and roadmap ([07-execution-and-roadmap.md](07-execution-and-roadmap.md)): Phase IV now
   records the implemented Cortex-M and ESP32 device targets and ESP32 `ubao` firmware path.
 - Architecture ([02-architecture-and-files.md](02-architecture-and-files.md)): records the
