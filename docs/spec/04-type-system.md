@@ -115,7 +115,7 @@ Conversion from values to **Neno** (e.g. `Namba` → `Neno`) is defined via the 
 ## Abstraction (Sifa and generics)
 
 - **Sifa (Trait/Interface):** Defines shared behaviour as a set of required method signatures (e.g. `sifa Onyesheka { kazi onyesha(self: Self) -> Neno }` — no bodies, just signatures). Types implement Sifa via `shughuli ya X kwa Trait { ... }` (or `shughuli ya X: Trait { ... }`); the compiler checks every required method is present with a matching signature (`Self` resolves to the implementing type), diagnostic `SEM105` on a gap. Trait objects/dynamic dispatch (a value typed generically as "any `Sifa`") are not implemented — a trait's only role today is this completeness check plus disambiguating which impl block a method call resolves through. See [faili-mkondo-design.md](../design/faili-mkondo-design.md) and [sifa-traits-design.md](../design/sifa-traits-design.md) for implementation detail.
-- **Jumla\<T\> (Generics):** Logic parameterised over type `T`; works for any type that satisfies the required bounds.
+- **Generics (`<T>`):** Logic parameterised over type `T`; works for any type that satisfies the required bounds.
 
 ---
 

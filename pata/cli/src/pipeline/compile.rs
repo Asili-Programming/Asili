@@ -795,7 +795,7 @@ pub fn run_project_tests_parallel(
     }
 }
 
-/// List test names discovered in the project (no execution). For use with `pata jaribu --list`.
+/// List test names discovered in the project (no execution). For use with `pata jaribu --orodha`.
 pub fn list_project_tests(root: &Path) -> Result<Vec<String>, CliError> {
     Ok(discover_project_tests(root, None)?
         .into_iter()

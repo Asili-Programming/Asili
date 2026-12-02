@@ -251,7 +251,7 @@ mod tests {
         std::env::set_current_dir(&original).expect("restore cwd");
         let _ = fs::remove_dir_all(root);
 
-        result.expect("jaribu --list should succeed");
+        result.expect("jaribu --orodha should succeed");
     }
 
     /// Real end-to-end: `--chanjo` against a project where the test only exercises one branch
