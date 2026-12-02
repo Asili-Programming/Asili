@@ -4,7 +4,7 @@
 //! compared with the same call made through native code here.
 //!
 //! * Cortex-M: linked with `driver/kifaa`, run under `qemu-arm -cpu cortex-m7`. Needs `clang`,
-//!   `ld.lld`, `qemu-arm-static` and the `thumbv7em-none-eabihf` Rust target; CI installs them
+//!   `ld.lld`, `qemu-arm-static` (or `qemu-arm`) and the `thumbv7em-none-eabihf` Rust target; CI installs them
 //!   (`.github/workflows/ci.yml`).
 //! * ESP32: an ESP-IDF firmware holding nothing but the harness and the generated object (the
 //!   ESP32 needs no runtime library of Asili's own), run under Espressif's `qemu-system-xtensa`. Needs `ASILI_ESP_IDF` set to an ESP-IDF checkout whose
@@ -33,6 +33,15 @@ fn tool(name: &str) -> bool {
         .arg("--version")
         .output()
         .is_ok_and(|o| o.status.success())
+}
+
+/// The user-mode Arm emulator. Ubuntu's `qemu-user-static` package ships `qemu-arm-static`; the
+/// `qemu-user` package (what newer releases provide) ships `qemu-arm`.
+fn qemu_arm() -> &'static str {
+    ["qemu-arm-static", "qemu-arm"]
+        .into_iter()
+        .find(|t| tool(t))
+        .unwrap_or("qemu-arm-static")
 }
 
 /// The device runtime, built for Cortex-M in its own target directory (the test's own build
@@ -239,7 +248,7 @@ fn agree_cortex_m(
         assert!(std::env::var_os("ASILI_KIFAA_REQUIRE").is_none(), "{why}");
         eprintln!("kifaa: {why}; jaribio limerukwa");
     };
-    let tools = ["clang", "ld.lld", "qemu-arm-static"];
+    let tools = ["clang", "ld.lld", qemu_arm()];
     if let Some(missing) = tools.iter().find(|t| !tool(t)) {
         return skip(format!("{missing} haipo"));
     }
@@ -306,7 +315,7 @@ fn agree_cortex_m(
         .arg(format!("{name}-cortex-m.o"))
         .arg(&runtime)
         .args(["-o", "t.elf"]));
-    let got = run(Command::new("qemu-arm-static").args(["-cpu", "cortex-m7", "t.elf"]));
+    let got = run(Command::new(qemu_arm()).args(["-cpu", "cortex-m7", "t.elf"]));
     compare("Cortex-M", name, expected, &got, source, calls);
     let _ = std::fs::remove_dir_all(&dir);
 }
