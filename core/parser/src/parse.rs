@@ -443,21 +443,38 @@ impl<'a> Parser<'a> {
         }
         let mut body = Vec::new();
         if self.match_tok(tk!("{")) {
-            while self.match_tok(tk!("kazi")) {
-                if let Some(f) = self.parse_function(false, false, vec![]) {
-                    if f.name == "kuu" {
-                        self.errors.push(
-                            Diagnostic::new("PAR077", "kazi kuu haiwezi kuwa ndani ya shughuli")
-                                .with_stage("uchanganuzi")
-                                .with_span(f.line, 1),
-                        );
+            // A method carries its own attributes, exactly like a top-level `kazi` does: the
+            // body loop accumulates `#[...]` and hands them to `parse_function`. Without this
+            // the loop stopped at the `#`, ended the impl block early, and the file failed to
+            // parse at the stray `}` — so `#[wazi]`/`#[jaribio]` on a method was unwritable.
+            let mut pending_attrs: Vec<Attribute> = Vec::new();
+            loop {
+                if self.check(tk!("#")) && self.check_n(1, tk!("[")) {
+                    if let Some(attr) = self.parse_attribute() {
+                        pending_attrs.push(attr);
                     } else {
-                        body.push(f);
+                        self.pos += 1;
                     }
+                    continue;
                 }
-                if self.match_tok(tk!("}")) {
-                    break;
+                if self.match_tok(tk!("kazi")) {
+                    let is_test = pending_attrs.iter().any(|a| a.name == "jaribio");
+                    if let Some(f) =
+                        self.parse_function(false, is_test, mem::take(&mut pending_attrs))
+                    {
+                        if f.name == "kuu" {
+                            self.errors.push(
+                                Diagnostic::new("PAR077", "kazi kuu haiwezi kuwa ndani ya shughuli")
+                                    .with_stage("uchanganuzi")
+                                    .with_span(f.line, 1),
+                            );
+                        } else {
+                            body.push(f);
+                        }
+                    }
+                    continue;
                 }
+                break;
             }
             let _ = self.match_tok(tk!("}"));
         }
