@@ -7,7 +7,7 @@
 //! "canned" mode independent of compiling/running a real program — useful for testing the DAP
 //! wire format itself without needing a `.as` source file on disk.
 
-use asili_evaluator::debug_hook::{DebugHook, RealDebugHook};
+use asili_evaluator::debug_hook::{DebugFrame, DebugHook, RealDebugHook};
 use std::sync::Mutex;
 
 /// A fake debug session: pauses exactly like `RealDebugHook` (it wraps one — a real mutex +
@@ -55,6 +55,14 @@ impl DebugHook for MockHook {
 
     fn should_pause(&self, line: usize) -> bool {
         self.gate.should_pause(line)
+    }
+
+    fn record_frame(&self, call_depth: u64, function: &str, line: usize) {
+        self.gate.record_frame(call_depth, function, line)
+    }
+
+    fn stack_frames(&self) -> Vec<DebugFrame> {
+        self.gate.stack_frames()
     }
 
     fn resume(&self) {

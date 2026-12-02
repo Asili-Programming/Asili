@@ -84,7 +84,9 @@ fn verify_function(program: &BytecodeProgram, f: &BytecodeFunc) -> Result<(), St
                     operand(a).map_err(at)?;
                 }
             }
-            Opcode::ConstVal { k, .. } if *k as usize >= program.constants.len() => {
+            Opcode::ConstVal { k, .. } | Opcode::Release { k, .. }
+                if *k as usize >= program.constants.len() =>
+            {
                 return Err(at(format!("thabiti {k} haipo")));
             }
             Opcode::Return { src } => operand(src).map_err(at)?,

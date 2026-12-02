@@ -12,6 +12,7 @@
 //! `RealDebugHook`, not just a test fake — `MockHook` (this crate) remains useful independently
 //! for exercising the DAP wire protocol without a real `.as` program on disk.
 
+pub mod input;
 pub mod mock_hook;
 pub mod runner;
 pub mod server;

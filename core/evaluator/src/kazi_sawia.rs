@@ -220,6 +220,12 @@ mod native {
         !CURRENT.with(Cell::get).is_null()
     }
 
+    /// Identifies the code running now: its task (0 for the thread's own code). Distinct among
+    /// the tasks alive at once on this thread.
+    pub(crate) fn task_key() -> usize {
+        CURRENT.with(Cell::get) as usize
+    }
+
     /// Whether a wait on this thread must let tasks run (code is inside a task, or tasks are
     /// pending): then it waits through [`block_on`] instead of blocking the thread.
     pub(crate) fn tasks_active() -> bool {
@@ -482,6 +488,10 @@ mod eager {
 
     pub(crate) fn tasks_active() -> bool {
         false
+    }
+
+    pub(crate) fn task_key() -> usize {
+        0
     }
 
     pub(crate) fn wait_until(mut ready: impl FnMut() -> bool) -> Result<(), EvalError> {

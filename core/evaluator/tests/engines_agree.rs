@@ -1267,3 +1267,106 @@ fn ubao_pins_and_clock() {
         &["pini", "saa", "nje"],
     );
 }
+
+/// `kwa x katika xs` walks `xs` in place only when the body just reads it; a body that writes,
+/// rebinds or shadows `xs` must keep walking the list as it was when the loop began.
+#[test]
+fn for_in_list_sees_the_list_as_it_was_at_loop_start() {
+    agree(
+        "list_loops",
+        r#"
+        kazi kusoma() -> Orodha<Namba> {
+            weka xs: Orodha<Namba> = [1, 2, 3]
+            weka r: Orodha<Namba> = []
+            kwa x katika xs {
+                r.ongeza(x * 10 + xs[0])
+            }
+            rejesha r
+        }
+        kazi kiota() -> Orodha<Namba> {
+            weka xs: Orodha<Namba> = [1, 2, 3]
+            weka r: Orodha<Namba> = []
+            kwa x katika xs {
+                kwa y katika xs {
+                    r.ongeza(x * y)
+                }
+                r.ongeza(xs.urefu())
+            }
+            rejesha r
+        }
+        kazi kuongeza() -> Orodha<Namba> {
+            weka xs: Orodha<Namba> = [1, 2, 3]
+            kwa x katika xs {
+                xs.ongeza(x + 10)
+            }
+            rejesha xs
+        }
+        kazi kubadili() -> Orodha<Namba> {
+            weka xs: Orodha<Namba> = [1, 2, 3]
+            weka r: Orodha<Namba> = []
+            kwa x katika xs {
+                r.ongeza(x)
+                xs = [7, 8, 9, 10]
+            }
+            rejesha r
+        }
+        kazi kivuli() -> Orodha<Namba> {
+            weka xs: Orodha<Namba> = [1, 2]
+            weka r: Orodha<Namba> = []
+            kwa x katika xs {
+                weka xs: Orodha<Namba> = [5, 6, 7]
+                r.ongeza(xs.urefu() + x)
+            }
+            rejesha r
+        }
+        "#,
+        &["kusoma", "kiota", "kuongeza", "kubadili", "kivuli"],
+    );
+}
+
+/// `sakafu` of a value that joins from two branches must floor the value of whichever branch ran,
+/// not the division that happens to come just before it in the bytecode.
+#[test]
+fn floor_of_a_branch_joined_value_floors_the_branch_taken() {
+    agree(
+        "floor_join",
+        r#"
+        kazi t() -> Orodha<Namba> {
+            weka xs: Orodha<Namba> = [1, 0]
+            weka a: Namba = 9
+            weka r: Orodha<Namba> = []
+            kwa i katika [0, 1] {
+                r.ongeza(sakafu(ikiwa xs[i] > 0 { 7 } vinginevyo { a / 2 }))
+            }
+            rejesha r
+        }
+        "#,
+        &["t"],
+    );
+}
+
+/// A `Tupu` value written into a struct is not a block-exit release: the struct stays whole, and
+/// reading its field then reports the same error as any other field read on a non-struct value.
+#[test]
+fn tupu_written_into_a_struct_is_not_a_release() {
+    agree(
+        "struct_tupu_write",
+        r#"
+        umbo K {
+            jina: Neno,
+            n: Namba,
+        }
+        kazi f() -> Neno {
+            weka k = K { jina: "x", n: 1 }
+            k = ikiwa siyo kweli { K { jina: "a", n: 1 } }
+            rejesha k.jina
+        }
+        kazi g() -> Namba {
+            weka k = K { jina: "x", n: 1 }
+            k = ikiwa siyo kweli { K { jina: "a", n: 7 } }
+            rejesha k.n
+        }
+        "#,
+        &["f", "g"],
+    );
+}

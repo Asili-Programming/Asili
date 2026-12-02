@@ -23,7 +23,7 @@ mod numlist;
 mod platform;
 pub mod uwezo;
 #[cfg(not(target_arch = "wasm32"))]
-pub use platform::ProgramOutputToStderr;
+pub use platform::{ProgramOutputCapture, ProgramOutputToStderr};
 mod repl;
 pub mod salama;
 mod scalars;
