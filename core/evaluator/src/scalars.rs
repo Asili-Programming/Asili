@@ -187,10 +187,14 @@ pub(crate) fn split_structs(f: &mut BytecodeFunc, constants: &[StoredConstant]) 
         .filter(|p| p.ty == Ty::Val)
         .map(|p| p.reg)
         .collect();
+    // A block's exit writes `Tupu` to each of its generic locals (releasing what they hold); a
+    // replaced struct takes that write field by field instead (see the rewrite below).
+    let tupu = |k: u32| matches!(constants.get(k as usize), Some(StoredConstant::Tupu));
     for op in code {
         val_access(op, &mut |r, a| {
             let allowed = match (op, a) {
                 (Opcode::MakeStruct { dst, .. }, Access::Write) => *dst == r,
+                (Opcode::ConstVal { dst, k }, Access::Write) => *dst == r && tupu(*k),
                 (Opcode::ValMov { .. }, _) => true,
                 (Opcode::Field { src, .. } | Opcode::FieldNum { src, .. }, Access::Read) => {
                     *src == r
@@ -439,6 +443,16 @@ pub(crate) fn split_structs(f: &mut BytecodeFunc, constants: &[StoredConstant]) 
                     } else {
                         Opcode::ValMov { dst: reg, src: *v }
                     });
+                }
+            }
+            // The block's exit: each field a generic value is released, as the struct was.
+            // A numeric field holds nothing to release.
+            Opcode::ConstVal { dst, k } if replaced(*dst) => {
+                for slot in 0..slots(*dst) {
+                    let (num, reg) = field_regs[&(*dst, slot)];
+                    if !num {
+                        out.push(Opcode::ConstVal { dst: reg, k: *k });
+                    }
                 }
             }
             Opcode::ValMov { dst, src } if replaced(*dst) => {

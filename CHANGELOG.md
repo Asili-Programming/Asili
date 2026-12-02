@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Structs that never leave their block stay in registers.** A block's exit writes `Tupu`
+  to its generic locals, which blocked scalar replacement for every struct declared in a block: a
+  loop building `Pika { x: i, y: 2 }` took 229 ms for 2M iterations, now about 4 ms. The struct's
+  fields are released at block end exactly as before.
+
 ### Fixed
 
 - **`herufi_kwa` on ASCII text is a byte index.** It walked graphemes from the start on
