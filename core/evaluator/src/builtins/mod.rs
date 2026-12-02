@@ -146,7 +146,7 @@ fn index_order(name: &str) -> (bool, &str) {
 /// Builtins indexed as in [`builtin_names`], plus a by-name index (native code's host's table).
 pub struct BuiltinTable {
     pub fns: Vec<BuiltinFn>,
-    pub index: HashMap<String, usize>,
+    pub index: asili_parser::FxHashMap<String, usize>,
 }
 
 impl BuiltinTable {
@@ -154,7 +154,10 @@ impl BuiltinTable {
         let mut all: Vec<(String, BuiltinFn)> = builtins().into_iter().collect();
         all.sort_by(|(a, _), (b, _)| index_order(a).cmp(&index_order(b)));
         let mut fns = Vec::with_capacity(all.len());
-        let mut index = HashMap::with_capacity(all.len());
+        let mut index = asili_parser::FxHashMap::with_capacity_and_hasher(
+            all.len(),
+            Default::default(),
+        );
         for (i, (name, f)) in all.into_iter().enumerate() {
             fns.push(f);
             index.insert(name, i);

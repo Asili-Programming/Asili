@@ -27,7 +27,6 @@ use crate::eval::{methods, ops};
 use crate::numlist::NumList;
 use crate::value::{self, EvalError, Value};
 use asili_parser::UnaryOp;
-use std::collections::HashMap;
 
 type Reg = crate::bytecode::Reg;
 
@@ -67,7 +66,7 @@ pub(crate) struct Host<'p> {
     stack_limit: u64,
     program: &'p BytecodeProgram,
     builtins: Vec<BuiltinFn>,
-    builtin_index: HashMap<String, usize>,
+    builtin_index: asili_parser::FxHashMap<String, usize>,
     pool: Vec<Frame>,
     /// `program.constants` as values, built once: loading one (a shared `Neno` included) is a
     /// reference-count bump.

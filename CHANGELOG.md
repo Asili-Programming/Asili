@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Faster host calls.** The builtin name index uses the crate's Fx hasher instead of SipHash, and the pending-signal check reads the flag before clearing it, so host operations no longer write a shared cache line when nothing is pending.
 - **Structs that never leave their block stay in registers.** A block's exit writes `Tupu`
   to its generic locals, which blocked scalar replacement for every struct declared in a block: a
   loop building `Pika { x: i, y: 2 }` took 229 ms for 2M iterations, now about 4 ms. The struct's

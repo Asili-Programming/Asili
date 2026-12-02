@@ -55,6 +55,11 @@ pub fn set_pending(_sig_id: i32) {}
 
 /// Take pending signal id and clear it. Returns 0 if none.
 pub fn take_pending() -> i32 {
+    // Checked with a plain load first: a swap writes the cache line on every call, and this runs
+    // on every host operation, almost always with nothing pending.
+    if PENDING_SIGNAL.load(Ordering::Relaxed) == 0 {
+        return 0;
+    }
     PENDING_SIGNAL.swap(0, Ordering::Relaxed)
 }
 
