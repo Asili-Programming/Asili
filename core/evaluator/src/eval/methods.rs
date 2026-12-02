@@ -240,15 +240,20 @@ pub(crate) fn pure_method(
 ) -> Result<Value, EvalError> {
     match (recv, method) {
         (Value::Neno(s), "clona") => Ok(Value::Neno(s.clone())),
-        (Value::Neno(s), "urefu") => Ok(Value::Namba(grapheme_count(s) as f64)),
+        (Value::Neno(s), "urefu") => Ok(Value::Namba(if s.is_plain_ascii() {
+            s.as_str().len()
+        } else {
+            grapheme_count(s.as_str())
+        } as f64)),
         (Value::Neno(s), "herufi_kwa") => {
             // Grapheme-indexed, matching .urefu()'s counting convention. A whole, non-negative
             // index only: anything else is out of range.
             let ch = exact_index(args_val, 0).and_then(|idx| {
                 let bytes = s.as_bytes();
-                if bytes
-                    .get(..idx.saturating_add(1))
-                    .is_some_and(plain_ascii)
+                if s.is_plain_ascii()
+                    || bytes
+                        .get(..idx.saturating_add(1))
+                        .is_some_and(plain_ascii)
                 {
                     // ASCII up to `idx` with no CR-LF pair: each byte there is one grapheme, so
                     // the index is a byte offset. Only the prefix is scanned.

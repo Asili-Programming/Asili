@@ -60,6 +60,8 @@ scalars::maandishi	Neno("Amani 30")
 scalars::mzunguko	N40d9588000000000
 scalars::pishana	[N4035000000000000,N402e000000000000,N4083100000000000]
 shadow::t	N4069980000000000
+struct_tupu_write::f	ERR aina: uga unahitaji kitu cha aina ya umbo
+struct_tupu_write::g	ERR aina: uga unahitaji kitu cha aina ya umbo
 tupa::achilia	N4052400000000000
 tupa_outer::t	N4008000000000000
 ubao::nje	N4028000000000000

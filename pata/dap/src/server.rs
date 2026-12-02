@@ -542,6 +542,7 @@ where
     R: Read,
     W: Write + Send,
 {
+    let input = crate::input::NormalizeInput::new(input);
     let mut server = dap::server::Server::new(BufReader::new(input), BufWriter::new(output));
     let output = Arc::clone(&server.output);
     let output_after = Arc::clone(&output);

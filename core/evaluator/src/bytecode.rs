@@ -366,6 +366,13 @@ pub enum Opcode {
         dst: Reg,
         k: u32,
     },
+    /// `vals[dst] = constants[k]` (`k` is `Tupu`) at a block's exit, releasing what the local held.
+    /// Only this writes may stand in for a struct's field-by-field release (see `scalars.rs`);
+    /// a `Tupu` value written any other way (`ConstVal`) keeps the struct generic.
+    Release {
+        dst: Reg,
+        k: u32,
+    },
     ValMov {
         dst: Reg,
         src: Reg,
@@ -1623,7 +1630,7 @@ impl<'a> FunctionCompiler<'a> {
             held.sort_unstable();
             let k = self.program.constant(StoredConstant::Tupu);
             for reg in held {
-                self.emit(Opcode::ConstVal { dst: reg, k });
+                self.emit(Opcode::Release { dst: reg, k });
             }
         }
         Some(())

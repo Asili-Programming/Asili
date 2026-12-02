@@ -1344,3 +1344,29 @@ fn floor_of_a_branch_joined_value_floors_the_branch_taken() {
         &["t"],
     );
 }
+
+/// A `Tupu` value written into a struct is not a block-exit release: the struct stays whole, and
+/// reading its field then reports the same error as any other field read on a non-struct value.
+#[test]
+fn tupu_written_into_a_struct_is_not_a_release() {
+    agree(
+        "struct_tupu_write",
+        r#"
+        umbo K {
+            jina: Neno,
+            n: Namba,
+        }
+        kazi f() -> Neno {
+            weka k = K { jina: "x", n: 1 }
+            k = ikiwa siyo kweli { K { jina: "a", n: 1 } }
+            rejesha k.jina
+        }
+        kazi g() -> Namba {
+            weka k = K { jina: "x", n: 1 }
+            k = ikiwa siyo kweli { K { jina: "a", n: 7 } }
+            rejesha k.n
+        }
+        "#,
+        &["f", "g"],
+    );
+}

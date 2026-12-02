@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **`ok` is no longer a builtin.** It was an undocumented runtime alias of `tokeo` that the
+  analyzer rejected, so it was reachable only by name.
+- **`herufi_kwa(i)` is documented as the first character of the grapheme at `i`.** A grapheme of
+  several characters (a combining mark, a joined emoji) gives its base character; `Herufi` holds one
+  character. Negative and fractional indexes give `Hamna`.
 - **Faster host calls.** The builtin name index uses the crate's Fx hasher instead of SipHash, and the pending-signal check reads the flag before clearing it, so host operations no longer write a shared cache line when nothing is pending.
 - **Structs that never leave their block stay in registers.** A block's exit writes `Tupu`
   to its generic locals, which blocked scalar replacement for every struct declared in a block: a
@@ -19,6 +24,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A `Tupu` value written into a struct is an error to read, not a silent zero.** A struct kept
+  in registers took any `Tupu` write as a block exit's release, so `k = ikiwa siyo kweli { K {..} }`
+  read back `Tupu` from `k.jina`, and `0` from `k.n`. Block-exit releases are now their own opcode
+  (`BYTECODE_VERSION` 24), and only those are replaced field by field.
+- **DAP accepts `configurationDone` with `"arguments": {}`.** The `dap` crate rejected that empty
+  object and the request was lost, so the program never started. The adapter now makes the object
+  `null` in that one message.
+- **Several signals arriving before a poll are all handled.** Pending signals were one slot, so a
+  second signal overwrote the first. Each signal number now has its own pending flag.
+- **Text: `urefu()` and `herufi_kwa` are O(1) on ASCII text.** A text records whether it is plain
+  ASCII (no non-ASCII bytes, no CR), kept as it is appended to. Indexing a long ASCII text in a loop
+  is now linear, not quadratic.
 - **`sakafu(...)` of a value joined from two branches floors the branch that ran.** Native code
   took `sakafu(ikiwa c { 7 } vinginevyo { a / 2 })` for an integer division of the else branch,
   so the first branch gave 4 instead of 7. A division now counts only when it is the sole way into

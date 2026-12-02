@@ -1457,6 +1457,7 @@ impl<'a> Lower<'a> {
             | Opcode::BoxBool { .. }
             | Opcode::ValMov { .. }
             | Opcode::ConstVal { .. }
+            | Opcode::Release { .. }
                 if self.ctx.entry_direct =>
             {
                 self.failed = true;
@@ -1476,7 +1477,7 @@ impl<'a> Lower<'a> {
                 let s = self.b.iconst(*src as i64);
                 self.call(RtFn::ValMov, vec![FRAME, d, s], None, false);
             }
-            Opcode::ConstVal { dst, k } => {
+            Opcode::ConstVal { dst, k } | Opcode::Release { dst, k } => {
                 let d = self.b.iconst(*dst as i64);
                 let k = self.b.iconst(*k as i64);
                 self.call(RtFn::ConstVal, vec![HOST, FRAME, d, k], None, false);

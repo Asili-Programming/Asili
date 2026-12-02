@@ -923,7 +923,7 @@ impl<'p> Host<'p> {
                 );
                 frame.vals[*dst as usize] = v;
             }
-            Opcode::ConstVal { dst, k } => {
+            Opcode::ConstVal { dst, k } | Opcode::Release { dst, k } => {
                 frame.vals[*dst as usize] = self.consts[*k as usize].clone();
             }
             Opcode::ValMov { dst, src } => crate::native::val_mov(frame, *dst, *src),

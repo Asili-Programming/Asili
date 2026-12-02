@@ -109,7 +109,6 @@ njia_kiendelezi
 njia_mzazi
 njia_na_kikomo
 njia_unganisha
-ok
 omba
 ongeza
 ongeza_baiti
