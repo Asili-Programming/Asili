@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The debuggee's output no longer corrupts the DAP stream.** `pata-dap` runs the program in
+  its own process and its stdout carries the protocol, so every `chapisha` broke the editor's
+  session. Program output now reaches the client as DAP `output` events (category `stdout`), via
+  `asili_evaluator::ProgramOutputCapture`.
 - **`#[wazi]` is writable on an `shughuli ya` method.** The impl-block body parser only accepted
   `kazi` directly and discarded attributes, so `#[wazi]` (or `#[jaribio]`, `#[salama]`) before a
   method ended the block early and the file failed to parse at the stray `}` (`PAR000`). Method
