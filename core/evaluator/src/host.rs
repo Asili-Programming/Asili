@@ -27,7 +27,6 @@ use crate::eval::{methods, ops};
 use crate::numlist::NumList;
 use crate::value::{self, EvalError, Value};
 use asili_parser::UnaryOp;
-use std::collections::HashMap;
 
 type Reg = crate::bytecode::Reg;
 
@@ -67,7 +66,7 @@ pub(crate) struct Host<'p> {
     stack_limit: u64,
     program: &'p BytecodeProgram,
     builtins: Vec<BuiltinFn>,
-    builtin_index: HashMap<String, usize>,
+    builtin_index: asili_parser::FxHashMap<String, usize>,
     pool: Vec<Frame>,
     /// `program.constants` as values, built once: loading one (a shared `Neno` included) is a
     /// reference-count bump.
@@ -180,6 +179,15 @@ extern "C" fn native_exec(
     let frame = unsafe { &mut *frame };
     let program = host.program;
     let op = &program.functions[function as usize].code[pc as usize];
+    // A statement mark of a debug build tells the debugger which function is executing at which
+    // call depth, so it can report the call chain (`DebugHook::stack_frames`).
+    if let (Opcode::Line { line, .. }, Some(hook)) = (op, &host.debug) {
+        hook.record_frame(
+            host.depth,
+            &program.functions[function as usize].name,
+            *line as usize,
+        );
+    }
     match host.exec_slow(op, frame) {
         Flow::Next => 0,
         flow @ Flow::Finish(_) => {
@@ -915,7 +923,7 @@ impl<'p> Host<'p> {
                 );
                 frame.vals[*dst as usize] = v;
             }
-            Opcode::ConstVal { dst, k } => {
+            Opcode::ConstVal { dst, k } | Opcode::Release { dst, k } => {
                 frame.vals[*dst as usize] = self.consts[*k as usize].clone();
             }
             Opcode::ValMov { dst, src } => crate::native::val_mov(frame, *dst, *src),

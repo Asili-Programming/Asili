@@ -366,6 +366,13 @@ pub enum Opcode {
         dst: Reg,
         k: u32,
     },
+    /// `vals[dst] = constants[k]` (`k` is `Tupu`) at a block's exit, releasing what the local held.
+    /// Only this writes may stand in for a struct's field-by-field release (see `scalars.rs`);
+    /// a `Tupu` value written any other way (`ConstVal`) keeps the struct generic.
+    Release {
+        dst: Reg,
+        k: u32,
+    },
     ValMov {
         dst: Reg,
         src: Reg,
@@ -1050,6 +1057,132 @@ fn probe_value(type_name: &str) -> Option<Value> {
     })
 }
 
+/// Whether `body` can only read the list `name` — as `name[i]` or `name.urefu()` — and never
+/// writes, rebinds, borrows or passes it, nor binds `name` or the loop variable `var` again.
+/// A `for x in name` loop over such a body may index the local directly, without a snapshot.
+fn only_reads_list(exprs: &Exprs, body: &Block, name: &str, var: &str) -> bool {
+    let mut roots: Vec<ExprId> = Vec::new();
+    let mut blocks: Vec<&Block> = vec![body];
+    while let Some(block) = blocks.pop() {
+        for stmt in &block.statements {
+            match stmt {
+                Stmt::Let {
+                    name: bound, value, ..
+                } => {
+                    if bound.as_str() == name || bound.as_str() == var {
+                        return false;
+                    }
+                    roots.push(*value);
+                }
+                Stmt::LetPattern { pattern, value, .. } => {
+                    if pattern_binds(pattern, name) || pattern_binds(pattern, var) {
+                        return false;
+                    }
+                    roots.push(*value);
+                }
+                Stmt::Assign {
+                    name: target,
+                    value,
+                    ..
+                } => {
+                    if target.as_str() == name {
+                        return false;
+                    }
+                    roots.push(*value);
+                }
+                Stmt::If {
+                    cond,
+                    then_block,
+                    else_if,
+                    else_block,
+                    ..
+                } => {
+                    roots.push(*cond);
+                    blocks.push(then_block);
+                    for (c, b) in else_if {
+                        roots.push(*c);
+                        blocks.push(b);
+                    }
+                    blocks.extend(else_block.as_ref());
+                }
+                Stmt::While { cond, body, .. } => {
+                    roots.push(*cond);
+                    blocks.push(body);
+                }
+                Stmt::For {
+                    var: inner,
+                    mode,
+                    body,
+                    ..
+                } => {
+                    if inner.as_str() == name || inner.as_str() == var {
+                        return false;
+                    }
+                    match mode {
+                        ForMode::InExpr(e) => roots.push(*e),
+                        ForMode::Range { start, end } => roots.extend([*start, *end]),
+                    }
+                    blocks.push(body);
+                }
+                Stmt::Match { expr, arms, .. } => {
+                    roots.push(*expr);
+                    for arm in arms {
+                        if pattern_binds(&arm.pattern, name) || pattern_binds(&arm.pattern, var) {
+                            return false;
+                        }
+                        blocks.push(&arm.body);
+                    }
+                }
+                Stmt::Return { value, .. } => roots.extend(value.iter().copied()),
+                Stmt::Drop { name: dropped, .. } => {
+                    if dropped.as_str() == name {
+                        return false;
+                    }
+                }
+                Stmt::Expr { expr, .. } => roots.push(*expr),
+                Stmt::Break { .. } | Stmt::Continue { .. } => {}
+            }
+        }
+    }
+    let nodes: Vec<ExprId> = roots
+        .into_iter()
+        .flat_map(|root| exprs.descendants(root))
+        .collect();
+    // The two permitted reads: the base of an index, and the receiver of `urefu()`.
+    let mut allowed = std::collections::HashSet::new();
+    for &id in &nodes {
+        match &exprs[id] {
+            Expr::Index { base, .. } => {
+                allowed.insert(*base);
+            }
+            Expr::MethodCall {
+                receiver,
+                method_name,
+                args,
+                ..
+            } if method_name == "urefu" && args.is_empty() => {
+                allowed.insert(*receiver);
+            }
+            _ => {}
+        }
+    }
+    nodes.iter().all(|id| match &exprs[*id] {
+        Expr::Ident { name: used, .. } => used.as_str() != name || allowed.contains(id),
+        _ => true,
+    })
+}
+
+/// Whether `pattern` binds the name `name`.
+fn pattern_binds(pattern: &Pattern, name: &str) -> bool {
+    match pattern {
+        Pattern::Wildcard | Pattern::Literal(_) => false,
+        Pattern::Ident { name: bound, .. } => bound.as_str() == name,
+        Pattern::Struct { fields, .. } => fields.iter().any(|(_, p)| pattern_binds(p, name)),
+        Pattern::Enum { data, .. } => data.as_deref().is_some_and(|p| pattern_binds(p, name)),
+        Pattern::Jozi(a, b) => pattern_binds(a, name) || pattern_binds(b, name),
+    }
+}
+
 /// Whether `stmts` (recursively) assign to `name`.
 fn block_assigns(block: &Block, name: &str) -> bool {
     block.statements.iter().any(|stmt| match stmt {
@@ -1497,7 +1630,7 @@ impl<'a> FunctionCompiler<'a> {
             held.sort_unstable();
             let k = self.program.constant(StoredConstant::Tupu);
             for reg in held {
-                self.emit(Opcode::ConstVal { dst: reg, k });
+                self.emit(Opcode::Release { dst: reg, k });
             }
         }
         Some(())
@@ -1832,14 +1965,30 @@ impl<'a> FunctionCompiler<'a> {
                 let idx = self.temp(Ty::Num).reg;
                 let len = self.temp(Ty::Num).reg;
                 let (source, item) = if self.infer(self.node(*collection)) == Ty::List {
-                    let snapshot = self.temp(Ty::List);
-                    self.expr_into(self.node(*collection), snapshot)?;
+                    // A local the body only reads is indexed in place; anything else is copied
+                    // first, so the body cannot change what the loop walks.
+                    let in_place = match self.node(*collection) {
+                        Expr::Ident { name, .. } => self
+                            .lookup(name)
+                            .map(|local| local.op)
+                            .filter(|op| op.ty == Ty::List)
+                            .filter(|_| only_reads_list(self.exprs, body, name, var)),
+                        _ => None,
+                    };
+                    let list = match in_place {
+                        Some(op) => op,
+                        None => {
+                            let snapshot = self.temp(Ty::List);
+                            self.expr_into(self.node(*collection), snapshot)?;
+                            snapshot
+                        }
+                    };
                     self.emit(Opcode::ListLen {
                         dst: len,
-                        list: snapshot.reg,
+                        list: list.reg,
                     });
                     let item = self.declare(var, Ty::Num, Some("Namba".into()));
-                    (snapshot, item)
+                    (list, item)
                 } else {
                     // `Orodha` items, or `Kamusi` entries as `Jozi` pairs.
                     let type_name = self.type_name(self.node(*collection));

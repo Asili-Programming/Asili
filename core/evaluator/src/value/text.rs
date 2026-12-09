@@ -16,6 +16,14 @@ struct Header {
     refs: Cell<usize>,
     len: usize,
     cap: usize,
+    /// Every byte is ASCII and none is `'\r'`: each byte is one grapheme, so a character index is a
+    /// byte offset (see [`Text::is_plain_ascii`]).
+    plain: bool,
+}
+
+/// Whether `s` is ASCII without `'\r'` (see [`Header::plain`]).
+fn is_plain(s: &str) -> bool {
+    s.is_ascii() && !s.as_bytes().contains(&b'\r')
 }
 
 const HEADER: usize = std::mem::size_of::<Header>();
@@ -46,6 +54,7 @@ impl Text {
                 refs: Cell::new(1),
                 len: s.len(),
                 cap,
+                plain: is_plain(s),
             });
             std::ptr::copy_nonoverlapping(s.as_ptr(), Self::data(p), s.len());
             Text(p)
@@ -68,6 +77,12 @@ impl Text {
         unsafe {
             std::str::from_utf8_unchecked(std::slice::from_raw_parts(Self::data(self.0), h.len))
         }
+    }
+
+    /// Whether every character is one byte and one grapheme (ASCII, no `'\r'`), so that
+    /// character indexes are byte offsets. Kept up to date as text is appended.
+    pub fn is_plain_ascii(&self) -> bool {
+        self.header().plain
     }
 
     /// Whether this is the only copy (so it may change in place).
@@ -101,7 +116,9 @@ impl Text {
         // SAFETY: unique, and `need <= cap` bytes fit after the header.
         unsafe {
             std::ptr::copy_nonoverlapping(s.as_ptr(), Self::data(self.0).add(len), s.len());
-            (*self.0.as_ptr()).len = need;
+            let header = &mut *self.0.as_ptr();
+            header.len = need;
+            header.plain = header.plain && is_plain(s);
         }
     }
 
@@ -270,5 +287,32 @@ mod tests {
         }
         assert_eq!(long.chars().count(), 10_000);
         assert_eq!(Text::concat("ma", "neno"), Text::from("maneno"));
+    }
+}
+
+#[cfg(test)]
+mod plain_tests {
+    use super::Text;
+
+    /// The plain-ASCII flag follows the bytes through creation, appends, and copies that get their
+    /// own allocation when appended to.
+    #[test]
+    fn plain_flag_tracks_appends_and_copies() {
+        assert!(Text::from("abc").is_plain_ascii());
+        assert!(!Text::from("a\r").is_plain_ascii());
+        assert!(!Text::from("é").is_plain_ascii());
+
+        let mut t = Text::from("ab");
+        t.push_str("c");
+        assert!(t.is_plain_ascii());
+        t.push_str("\r");
+        assert!(!t.is_plain_ascii());
+
+        let mut shared = Text::from("xy");
+        let keep = shared.clone();
+        shared.push_str("é");
+        assert!(!shared.is_plain_ascii());
+        assert!(keep.is_plain_ascii());
+        assert_eq!(keep.as_str(), "xy");
     }
 }

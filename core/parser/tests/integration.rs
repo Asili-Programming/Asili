@@ -507,3 +507,70 @@ fn unknown_builtin_method_is_a_compile_error() {
     assert!(check("weka n = a.urefu()").is_empty());
     assert!(check("a.ongeza(2)").is_empty());
 }
+
+/// A branch that always leaves (`rejesha`, `vunja`) does not move its variables into the code
+/// after the `ikiwa`; a branch that falls through still does, and so does an `ikiwa` with no
+/// `else` when the move is on the path that continues.
+#[test]
+fn moves_in_a_diverging_branch_do_not_reach_the_code_after_it() {
+    let check = |src: &str| {
+        let toks = tokenize(src).expect("tokens");
+        let module = parse_tokens(&toks).expect("parse");
+        semantic_check(&module).is_ok()
+    };
+    assert!(check(
+        r#"
+        kazi kuu(hoja: Orodha<Neno>) -> Tupu {
+            weka r: Orodha<Namba> = []
+            kwa x katika [1, 2] {
+                ikiwa x == 5 {
+                    weka s = r
+                    vunja
+                }
+                r.ongeza(x)
+            }
+        }
+        "#
+    ));
+    assert!(check(
+        r#"
+        kazi msaidizi(r: Orodha<Namba>) -> Orodha<Namba> {
+            kwa x katika [1, 2] {
+                ikiwa x == 5 {
+                    rejesha r
+                }
+            }
+            rejesha r
+        }
+        kazi kuu(hoja: Orodha<Neno>) -> Tupu {
+            weka z = 0
+        }
+        "#
+    ));
+    assert!(!check(
+        r#"
+        kazi kuu(hoja: Orodha<Neno>) -> Tupu {
+            weka a: Neno = "x"
+            weka b = 1
+            ikiwa b == 1 {
+                weka c = a
+            }
+            weka d = a
+        }
+        "#
+    ));
+    assert!(!check(
+        r#"
+        kazi kuu(hoja: Orodha<Neno>) -> Tupu {
+            weka a: Neno = "x"
+            weka b = 1
+            ikiwa b == 1 {
+                weka e = 0
+            } vinginevyo {
+                weka c = a
+            }
+            weka d = a
+        }
+        "#
+    ));
+}

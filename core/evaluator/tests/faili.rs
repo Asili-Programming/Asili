@@ -230,3 +230,32 @@ fn block_scope_exit_closes_the_handle() {
     let _ = std::fs::remove_file(&path);
     assert_eq!(got.expect("run"), Value::neno("ndani ya kizuizi"));
 }
+
+#[test]
+fn struct_holding_a_file_closes_it_at_block_exit() {
+    // A struct that never leaves its block may be kept in registers (scalar replacement). The file
+    // it holds must still be released when the block ends, as a plain local's is.
+    let path = temp_path("struct-block");
+    let src = format!(
+        r#"
+        leta faili
+        umbo Kontena {{
+            f: Faili,
+        }}
+        kazi jaribu() -> Neno {{
+            ikiwa kweli {{
+                weka w = jaribu (faili_fungua("{p}", "andika"))
+                weka k = Kontena {{ f: w }}
+                jaribu (k.f.andika("ndani ya muundo"))
+            }}
+            weka r = jaribu (faili_fungua("{p}", "soma"))
+            rejesha jaribu (r.soma())
+        }}
+        "#,
+        p = path.display()
+    );
+    let module = compile(&src);
+    let got = run_function(&module, "jaribu", vec![]);
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(got.expect("run"), Value::neno("ndani ya muundo"));
+}

@@ -92,11 +92,12 @@ Per [spec/07-execution-and-roadmap.md](../spec/07-execution-and-roadmap.md)'s ph
       `ValueType`s dispatch through hardcoded Rust match arms that never reach the
       `module.impls` lookup the completeness checker walks. See
       [sifa-traits-design.md](sifa-traits-design.md) for the full architecture.
-- [x] DAP (debugger) protocol layer — `pata-dap` crate implements the minimum viable DAP surface
-      (`initialize`/`launch`/`setBreakpoints`/`continue`/`stackTrace`/`scopes`/`variables`/
-      `disconnect`) against a real mock hook; genuine step-through debugging is blocked on
-      `core/evaluator` implementing the `DebugHook` trait (out of `pata/`'s scope). See
-      [dap-later.md](dap-later.md).
+- [x] DAP (debugger) — `pata-dap` crate implements `initialize`/`launch`/`setBreakpoints`/
+      `configurationDone`/`continue`/`next`/`stepIn`/`stepOut`/`stackTrace` (every frame)/`scopes`/
+      `variables`/`setVariable`/`evaluate`/`restart`/`disconnect`, against the real `RealDebugHook`
+      in `core/evaluator`. Program output arrives as `output` events; a finished run sends
+      `exited` and `terminated`. Open: conditional breakpoints, watch expressions, and `launch`
+      of a single file only (no project build). See [dap-later.md](dap-later.md).
 
 ### Phase III — Resolution (self-hosting, borrow checker) — decision made, implementation not started
 

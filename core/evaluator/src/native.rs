@@ -287,6 +287,7 @@ pub(crate) fn num_reads(op: &Opcode) -> Vec<Reg> {
         | Opcode::ListFromVal { .. }
         | Opcode::ListToVal { .. }
         | Opcode::ConstVal { .. }
+        | Opcode::Release { .. }
         | Opcode::ValMov { .. }
         | Opcode::UnboxNum { .. }
         | Opcode::UnboxBool { .. }
@@ -371,6 +372,7 @@ pub(crate) fn num_writes(op: &Opcode) -> Vec<Reg> {
         | Opcode::ListFromVal { .. }
         | Opcode::ListToVal { .. }
         | Opcode::ConstVal { .. }
+        | Opcode::Release { .. }
         | Opcode::ValMov { .. }
         | Opcode::BoxNum { .. }
         | Opcode::BoxBool { .. }
@@ -457,6 +459,7 @@ pub(crate) fn list_writes(op: &Opcode) -> Vec<Reg> {
         | Opcode::ListLen { .. }
         | Opcode::ListToVal { .. }
         | Opcode::ConstVal { .. }
+        | Opcode::Release { .. }
         | Opcode::ValMov { .. }
         | Opcode::BoxNum { .. }
         | Opcode::BoxBool { .. }

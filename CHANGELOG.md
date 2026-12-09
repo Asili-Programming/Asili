@@ -6,6 +6,81 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **`ok` is no longer a builtin.** It was an undocumented runtime alias of `tokeo` that the
+  analyzer rejected, so it was reachable only by name.
+- **`herufi_kwa(i)` is documented as the first character of the grapheme at `i`.** A grapheme of
+  several characters (a combining mark, a joined emoji) gives its base character; `Herufi` holds one
+  character. Negative and fractional indexes give `Hamna`.
+- **Faster host calls.** The builtin name index uses the crate's Fx hasher instead of SipHash, and the pending-signal check reads the flag before clearing it, so host operations no longer write a shared cache line when nothing is pending.
+- **Structs that never leave their block stay in registers.** A block's exit writes `Tupu`
+  to its generic locals, which blocked scalar replacement for every struct declared in a block: a
+  loop building `Pika { x: i, y: 2 }` took 229 ms for 2M iterations, now about 4 ms. The struct's
+  fields are released at block end exactly as before.
+- **`kwa x katika xs` reads a list in place.** A loop whose body only indexes or measures `xs`
+  no longer copies the list first; a body that writes, rebinds or shadows `xs` still walks the
+  copy taken at loop start.
+
+### Fixed
+
+- **A `Tupu` value written into a struct is an error to read, not a silent zero.** A struct kept
+  in registers took any `Tupu` write as a block exit's release, so `k = ikiwa siyo kweli { K {..} }`
+  read back `Tupu` from `k.jina`, and `0` from `k.n`. Block-exit releases are now their own opcode
+  (`BYTECODE_VERSION` 24), and only those are replaced field by field.
+- **DAP accepts `configurationDone` with `"arguments": {}`.** The `dap` crate rejected that empty
+  object and the request was lost, so the program never started. The adapter now makes the object
+  `null` in that one message.
+- **Several signals arriving before a poll are all handled.** Pending signals were one slot, so a
+  second signal overwrote the first. Each signal number now has its own pending flag.
+- **Text: `urefu()` and `herufi_kwa` are O(1) on ASCII text.** A text records whether it is plain
+  ASCII (no non-ASCII bytes, no CR), kept as it is appended to. Indexing a long ASCII text in a loop
+  is now linear, not quadratic.
+- **`sakafu(...)` of a value joined from two branches floors the branch that ran.** Native code
+  took `sakafu(ikiwa c { 7 } vinginevyo { a / 2 })` for an integer division of the else branch,
+  so the first branch gave 4 instead of 7. A division now counts only when it is the sole way into
+  the `sakafu`.
+- **Moves in a branch that always leaves end with it.** A branch ending in `rejesha`, `vunja` or
+  `endelea` no longer moves its variables for the code after the `ikiwa`; the analyzer reported a
+  false `SEM040` for them.
+- **Text indexes follow the docs.** `herufi_kwa` returns `Hamna` for a negative or fractional
+  index; `kata` clamps a negative `mwisho` to 0; `tafuta` reports the grapheme that holds a match.
+- **DAP: output, run end and errors.** Program output is sent in the order it was printed, before
+  the stop it led to, and output printed just before a disconnect is kept. A run that finishes
+  sends `exited` and `terminated`; a runtime error is shown on stderr. An unparseable request is
+  skipped instead of ending the adapter. A breakpoint's stack is no longer truncated by the calls of
+  a `sawia` task it waited on.
+- **Nested program output captures restore the outer one.** A finished capture hands output back
+  to the capture beneath it; it no longer clears it, so another debug session cannot leave output
+  printed raw to stdout.
+- **`herufi_kwa` on ASCII text scans only up to the index.** It walked graphemes from the start on
+  every call; ASCII text now reads the byte at the index, after scanning the prefix up to it. A loop
+  over the whole text is still quadratic until the text header records that it is ASCII.
+- **The debuggee's output no longer corrupts the DAP stream.** `pata-dap` runs the program in
+  its own process and its stdout carries the protocol, so every `chapisha` broke the editor's
+  session. Program output now reaches the client as DAP `output` events (category `stdout`), via
+  `asili_evaluator::ProgramOutputCapture`.
+- **`#[wazi]` is writable on an `shughuli ya` method.** The impl-block body parser only accepted
+  `kazi` directly and discarded attributes, so `#[wazi]` (or `#[jaribio]`, `#[salama]`) before a
+  method ended the block early and the file failed to parse at the stray `}` (`PAR000`). Method
+  attributes now parse exactly like a top-level function's, and a `#[wazi]` method registers as a
+  grant for SEM121's call-site check.
+- **Method bodies are semantically analyzed.** `check_function` ran only over a module's top-level
+  functions, so nothing inside an `shughuli ya` method was ever checked: an ungated `syscall`
+  (SEM121), an unknown identifier (SEM045) and a `#[salama]` + `#[wazi]` clash (SEM122) all passed
+  semantic analysis, the first of which made the `#[wazi]` gate bypassable by moving the call into
+  a method. Methods now get the same attribute checks and body walk as a top-level `kazi`.
+- **`syscall`'s description names the attribute that actually exists.** The builtin table
+  described the module as callable "ndani ya `wazi`" — a block form the language never had —
+  rather than requiring a `#[wazi]` function, and `lib/std/syscall.asi` inherited the same text
+  when generated.
+- **`pata-dap`'s `stackTrace` reports the real call chain (#138).** It always returned one frame
+  named `kuu` at the paused line, so after a step into another `kazi` the editor still showed
+  `kuu`, and never the callers. A debug build now records each statement's function and call
+  depth (`DebugHook::record_frame`), and `stackTrace` lists every live frame, innermost first,
+  with its function name and line, honoring `startFrame` and `levels`. Release builds are
+  unchanged.
+
 ## [0.8.0] - 2026-11-10
 
 ### Added

@@ -24,7 +24,7 @@ All built-in types support method call syntax: `thamani.njia(hoja...)`.
 | `s.rudia(n)`            | `Neno`           | Repeat the string `n` times                                |
 | `s.anza_na(kiambishi)`  | `Ukweli`         | `kweli` if string starts with `kiambishi`                 |
 | `s.maliza_na(kiishio)`  | `Ukweli`         | `kweli` if string ends with `kiishio`                     |
-| `s.herufi_kwa(i)`       | `Chaguo<Herufi>` | Character at grapheme position `i` (like `urefu()` counts), or `Hamna` if out of range |
+| `s.herufi_kwa(i)`       | `Chaguo<Herufi>` | The first character of the grapheme at position `i` (`urefu()` counts graphemes), or `Hamna` if `i` is not a whole number in range. A grapheme of several characters (a combining mark, a joined emoji) gives its first character; the rest is not returned |
 | `s.safisha()`           | `Neno`           | Without whitespace at either end (`safisha_mwanzo` / `safisha_mwisho`: one end only) |
 | `s.jaza_kushoto(n, h)`  | `Neno`           | Padded on the left with the one character `h` (default a space) to `n` characters; `jaza_kulia` pads on the right; longer text is unchanged |
 | `s.jaza(orodha)`        | `Neno`           | Each `{}` replaced by the next item's text (`{{` and `}}` are literal braces); the counts must match |
@@ -70,6 +70,7 @@ s.kata(3)          # "é"
 s.tafuta("é")      # Chaguo(Kuna(Namba(3.0))) — the character position, not the byte offset
 s.herufi_kwa(3)    # Chaguo(Kuna(Herufi('é')))
 s.herufi_kwa(99)   # Chaguo(Hamna) — out of range, not a panic
+s.herufi_kwa(-1)   # Chaguo(Hamna) — a negative or fractional index is out of range too
 ```
 
 ---
@@ -350,7 +351,6 @@ These are available without any `leta` (they are prelude builtins):
 | Kazi              | Matokeo       | Maelezo                             |
 |-------------------|---------------|-------------------------------------|
 | `tokeo(v)`        | `Tokeo<T,E>`  | Wrap value as Ok                    |
-| `ok(v)`           | `Tokeo<T,E>`  | Alias for `tokeo`                   |
 | `kosa(e)`         | `Tokeo<T,E>`  | Wrap error value as Kosa            |
 | `chaguo(v)`       | `Chaguo<T>`   | Wrap value as Some                  |
 | `orodha(...)`     | `Orodha<T>`   | Build list from arguments           |

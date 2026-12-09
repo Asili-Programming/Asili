@@ -1040,8 +1040,13 @@ impl<'a> Lower<'a> {
     }
 
     /// `sakafu(a / b)` right after its division, on exact non-negative integers with a positive
-    /// divisor: an integer division gives the same result.
+    /// divisor: an integer division gives the same result. Only when that division is the one
+    /// way into `pc`: a jump target (`ikiwa … { x } vinginevyo { a / b }` joins at a `sakafu`)
+    /// is reached from other paths, whose value is not that division.
     fn floor_div(&self, pc: usize, src: Reg) -> Option<(Reg, Reg)> {
+        if self.leaders.contains(&pc) {
+            return None;
+        }
         let prev = self.function.code.get(pc.checked_sub(1)?)?;
         match prev {
             Opcode::Div { dst, a, b }
@@ -1452,6 +1457,7 @@ impl<'a> Lower<'a> {
             | Opcode::BoxBool { .. }
             | Opcode::ValMov { .. }
             | Opcode::ConstVal { .. }
+            | Opcode::Release { .. }
                 if self.ctx.entry_direct =>
             {
                 self.failed = true;
@@ -1471,7 +1477,7 @@ impl<'a> Lower<'a> {
                 let s = self.b.iconst(*src as i64);
                 self.call(RtFn::ValMov, vec![FRAME, d, s], None, false);
             }
-            Opcode::ConstVal { dst, k } => {
+            Opcode::ConstVal { dst, k } | Opcode::Release { dst, k } => {
                 let d = self.b.iconst(*dst as i64);
                 let k = self.b.iconst(*k as i64);
                 self.call(RtFn::ConstVal, vec![HOST, FRAME, d, k], None, false);

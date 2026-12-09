@@ -2,12 +2,13 @@
 
 **Real step-through debugging works end-to-end.**
 
-`pata/dap` is a real, tested binary crate (`pata-dap`) implementing the minimum viable DAP
-surface: `initialize`, `launch`, `setBreakpoints`, `configurationDone`, `continue`, `stackTrace`,
-`scopes`, `variables`, `threads`, `disconnect` — not the full DAP spec (no `stepIn`/`stepOut`,
-watch expressions, or conditional breakpoints in this pass). It runs over real stdio using the
-`dap` crate for wire-protocol (de)serialization, structurally mirroring `pata-lsp/src/server.rs`'s
-shape even though DAP and LSP are different protocols.
+`pata/dap` is a real, tested binary crate (`pata-dap`) implementing `initialize`, `launch`,
+`setBreakpoints`, `configurationDone`, `continue`, `next`/`stepIn`/`stepOut`, `pause`, `stackTrace`,
+`scopes`, `variables`, `setVariable`, `evaluate`, `restart`, `threads` and `disconnect`, and the
+`stopped`, `output`, `exited` and `terminated` events. It is not the full DAP spec (no watch
+expressions or conditional breakpoints). It runs over real stdio using the `dap` crate for
+wire-protocol (de)serialization, structurally mirroring `pata-lsp/src/server.rs`'s shape even
+though DAP and LSP are different protocols.
 
 ## What's real
 
@@ -32,6 +33,14 @@ shape even though DAP and LSP are different protocols.
   session — `variables` returned real bound values (`a: "Namba(1.0)"`, matching the program having
   already executed `weka a = 1` but not yet the breakpointed `weka b = 2`), not canned data.
 
+- **Program output is DAP output, in order.** The debuggee runs in its own process, and its
+  `chapisha` output is captured (`asili_evaluator::ProgramOutputCapture`) and sent as `output`
+  events (category `stdout`), before the `stopped` event it led to. Runtime errors go to `stderr`.
+  A finished run sends `exited` then `terminated`, once.
+- **`stackTrace` lists every live frame, innermost first.** A debug build records each
+  statement's function and call depth (`DebugHook::record_frame`); `startFrame` and `levels` are
+  honoured. Release builds are unchanged.
+
 ## Where `DebugHook` lives, and why
 
 The trait moved from `pata/dap/src/hook.rs` into `core/evaluator/src/debug_hook.rs`. `core/`
@@ -44,23 +53,27 @@ precedent) and re-exports `DebugHook` from there rather than keeping a second co
 ```rust
 pub trait DebugHook: Send + Sync {
     fn record_bindings(&self, bindings: Vec<(String, String)>);
+    fn record_frame(&self, call_depth: u64, function: &str, line: usize); // default: no-op
+    fn stack_frames(&self) -> Vec<DebugFrame>;                          // default: empty
     fn should_pause(&self, line: usize) -> bool;
+    fn should_pause_at(&self, line: usize, call_depth: u64) -> bool;    // stepping by depth
     fn resume(&self);
-    fn current_bindings(&self) -> Vec<(String, String)>;
+    fn set_variable(&self, name: &str, value: &str) -> Option<String>;  // default: None
+    fn evaluate(&self, expression: &str) -> Option<String>;             // default: None
 }
 ```
 
-(`record_bindings` is new relative to the original sketch — the evaluator pushes a fresh snapshot
-in immediately before `should_pause` might block, since the trait method takes no live `&Env`
-reference of its own.)
+(Most methods have defaults so a test double implements only what it uses. `record_bindings`
+exists because the evaluator pushes a fresh snapshot in immediately before `should_pause` might
+block, since the trait method takes no live `&Env` reference of its own.)
 
 `MockHook` (`pata/dap/src/mock_hook.rs`) still exists and is still useful: a canned test double
 for exercising the DAP wire protocol independent of compiling/running a real program.
 
 ## What's still out of scope
 
-No `stepIn`/`stepOut`, watch expressions, or conditional breakpoints — breakpoints are
-line-only, statement-granularity. `launch` compiles a single file only (no `leta`-import
+No watch expressions or conditional breakpoints — breakpoints are line-only,
+statement-granularity. `launch` compiles a single file only (no `leta`-import
 resolution via `pata-core`, no `pata.toml`-aware project build) — debugging a multi-file project
 would need that extension. See `docs/design/pata-implementation-spec.md` Section 20 for the
 original design rationale (why a separate crate, what was deliberately left out of the first

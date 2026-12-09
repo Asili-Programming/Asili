@@ -37,10 +37,21 @@ mod out {
 
     static BLOCK: AtomicBool = AtomicBool::new(false);
     static STDERR_PROGRAM_OUTPUT: AtomicBool = AtomicBool::new(false);
+    static CAPTURING: AtomicBool = AtomicBool::new(false);
+    static NEXT_CAPTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    /// Active captures, innermost last: the last one receives the output.
+    static CAPTURE: parking_lot::Mutex<Vec<(u64, Box<dyn Fn(&str) + Send>)>> =
+        parking_lot::Mutex::new(Vec::new());
     static BUF: parking_lot::Mutex<Vec<u8>> = parking_lot::Mutex::new(Vec::new());
     const LIMIT: usize = 32 * 1024;
 
     pub fn write_line(s: &str) {
+        if CAPTURING.load(Ordering::Relaxed) {
+            if let Some((_, sink)) = CAPTURE.lock().last() {
+                sink(s);
+                return;
+            }
+        }
         if STDERR_PROGRAM_OUTPUT.load(Ordering::Relaxed) {
             eprintln!("{s}");
             return;
@@ -90,6 +101,30 @@ mod out {
         }
     }
 
+    /// Hand program `chapisha` output to `sink` (one call per line, without the newline) instead
+    /// of stdout, until dropped. A debugger uses it so the debuggee's output cannot corrupt its
+    /// own protocol stream. Captures nest: a later `begin` takes the output until its guard
+    /// drops, then the earlier capture takes it back. A guard removes only its own capture.
+    pub struct ProgramOutputCapture(u64);
+
+    impl ProgramOutputCapture {
+        pub fn begin(sink: Box<dyn Fn(&str) + Send>) -> Self {
+            let id = NEXT_CAPTURE.fetch_add(1, Ordering::SeqCst);
+            let mut captures = CAPTURE.lock();
+            captures.push((id, sink));
+            CAPTURING.store(true, Ordering::SeqCst);
+            Self(id)
+        }
+    }
+
+    impl Drop for ProgramOutputCapture {
+        fn drop(&mut self) {
+            let mut captures = CAPTURE.lock();
+            captures.retain(|(id, _)| *id != self.0);
+            CAPTURING.store(!captures.is_empty(), Ordering::SeqCst);
+        }
+    }
+
     impl BlockOutput {
         pub fn begin() -> Self {
             let block = !std::io::IsTerminal::is_terminal(&std::io::stdout());
@@ -123,7 +158,7 @@ mod out {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use out::{flush as flush_stdout, BlockOutput, ProgramOutputToStderr};
+pub use out::{flush as flush_stdout, BlockOutput, ProgramOutputCapture, ProgramOutputToStderr};
 
 /// Nothing is buffered without std I/O.
 #[cfg(target_arch = "wasm32")]
@@ -237,3 +272,36 @@ pub fn write_event(json: &str) {
 
 #[cfg(not(all(target_arch = "wasm32", feature = "wasm-browser")))]
 pub fn write_event(_json: &str) {}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod capture_tests {
+    use super::{write_stdout, ProgramOutputCapture};
+    use std::sync::{Arc, Mutex};
+
+    fn sink() -> (Arc<Mutex<Vec<String>>>, Box<dyn Fn(&str) + Send>) {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let into = Arc::clone(&lines);
+        (
+            lines,
+            Box::new(move |s: &str| into.lock().unwrap().push(s.to_string())),
+        )
+    }
+
+    /// A finished inner capture gives the output back to the outer one, and never takes the
+    /// outer one's sink down with it.
+    #[test]
+    fn a_finished_capture_hands_output_back_to_the_one_under_it() {
+        let (outer, outer_sink) = sink();
+        let (inner, inner_sink) = sink();
+        let outer_guard = ProgramOutputCapture::begin(outer_sink);
+        write_stdout("one");
+        {
+            let _inner_guard = ProgramOutputCapture::begin(inner_sink);
+            write_stdout("two");
+        }
+        write_stdout("three");
+        drop(outer_guard);
+        assert_eq!(*outer.lock().unwrap(), vec!["one", "three"]);
+        assert_eq!(*inner.lock().unwrap(), vec!["two"]);
+    }
+}
